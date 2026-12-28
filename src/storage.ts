@@ -1,0 +1,130 @@
+import { openDB, type DBSchema } from 'idb'
+import type { Provider, Model } from './providers'
+
+export type Message = {
+  role: 'assistant' | 'user'
+  content: string
+  imageId?: string
+  model: Model
+  file?: { name: string; content: string }
+  error?: string
+}
+export type Chat = { id: string; title: string; messages: Message[]; updated: number; model: Model }
+export type Artwork = {
+  id: string
+  chatId: string
+  created: number
+  model: Model
+  prompt: string
+  blob: Blob
+}
+export type Keys = Partial<Record<Provider, string>>
+
+interface Database extends DBSchema {
+  chats: { key: string; value: Chat }
+  art: { key: string; value: Artwork }
+  device: { key: string; value: CryptoKey }
+  credentials: {
+    key: Provider
+    value: { iv: Uint8Array<ArrayBuffer>; ciphertext: ArrayBuffer; hint: string }
+  }
+}
+let connection: ReturnType<typeof openDB<Database>> | undefined
+function database() {
+  return (connection ??= openDB<Database>('folio', 1, {
+    upgrade(db) {
+      db.createObjectStore('chats', { keyPath: 'id' })
+      db.createObjectStore('art', { keyPath: 'id' })
+      db.createObjectStore('device')
+      db.createObjectStore('credentials')
+    },
+  }))
+}
+
+// IndexedDB can store a non-extractable CryptoKey without converting it to text.
+// This protects against accidental disclosure, not access to an unlocked browser.
+async function deviceKey() {
+  const db = await database()
+  const existing = await db.get('device', 'key')
+  if (existing) return existing
+  const generated = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+    'encrypt',
+    'decrypt',
+  ])
+  const tx = db.transaction('device', 'readwrite')
+  const key = await tx.store.get('key')
+  if (!key) await tx.store.put(generated, 'key')
+  await tx.done
+  return key ?? generated
+}
+const encoder = new TextEncoder()
+export async function writeKey(provider: Provider, value: string) {
+  const db = await database()
+  if (!value) return db.delete('credentials', provider)
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: encoder.encode(provider) },
+    await deviceKey(),
+    encoder.encode(value),
+  )
+  await db.put(
+    'credentials',
+    { iv, ciphertext, hint: value.length > 8 ? value.slice(-4) : '••••' },
+    provider,
+  )
+}
+export async function readKey(provider: Provider) {
+  const record = await (await database()).get('credentials', provider)
+  if (!record) return
+  const value = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: record.iv, additionalData: encoder.encode(provider) },
+    await deviceKey(),
+    record.ciphertext,
+  )
+  return new TextDecoder().decode(value)
+}
+export async function listKeys(): Promise<Keys> {
+  const tx = (await database()).transaction('credentials')
+  const keys: Keys = {}
+  for (let c = await tx.store.openCursor(); c; c = await c.continue()) keys[c.key] = c.value.hint
+  return keys
+}
+export async function loadWorkspace() {
+  const db = await database()
+  const [chats, images, keys] = await Promise.all([db.getAll('chats'), db.getAll('art'), listKeys()])
+  return {
+    chats: chats.sort((a, b) => b.updated - a.updated),
+    images: images.sort((a, b) => b.created - a.created),
+    keys,
+  }
+}
+export async function saveChat(chat: Chat, image?: Artwork) {
+  const db = await database()
+  const tx = db.transaction(['chats', 'art'], 'readwrite')
+  await Promise.all([
+    tx.objectStore('chats').put(chat),
+    image && tx.objectStore('art').put(image),
+    tx.done,
+  ])
+}
+export async function removeChat(id: string) {
+  await (await database()).delete('chats', id)
+}
+export async function removeImage(id: string) {
+  await (await database()).delete('art', id)
+}
+export function getSetting<T>(key: string, init: T): T {
+  try {
+    const value = localStorage.getItem('folio.' + key)
+    return value ? JSON.parse(value) : init
+  } catch {
+    return init
+  }
+}
+export function setSetting(key: string, value: unknown) {
+  try {
+    localStorage.setItem('folio.' + key, JSON.stringify(value))
+  } catch {
+    /* preferences are optional */
+  }
+}

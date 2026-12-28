@@ -1,0 +1,586 @@
+import { useState, useEffect, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ChevronDown,
+  Images,
+  KeyRound,
+  Menu,
+  MessageSquare,
+  Moon,
+  MoreHorizontal,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  Trash2,
+  X,
+  PenLine,
+  LockKeyhole,
+  Check,
+} from 'lucide-react'
+import {
+  type Model,
+  type Provider,
+  type Mode,
+  firstModel,
+  label,
+  supports,
+  providerIds,
+} from './providers'
+import {
+  getSetting,
+  setSetting,
+  loadWorkspace,
+  saveChat,
+  readKey,
+  removeChat,
+  removeImage,
+  type Artwork,
+  type Chat,
+  type Keys,
+  type Message,
+} from './storage'
+import { generate } from './generate'
+import { Dialog, KeyManager, Logo, Models, SearchChats } from './dialogs'
+import { Scenery } from './scenery'
+import { Composer, type Draft } from './composer'
+import { Lightbox, Library } from './library'
+import { Transcript } from './transcript'
+import './style.css'
+
+type Modal = 'keys' | 'models' | 'search' | 'settings' | 'view' | 'edit' | 'delete'
+type Job = { id: string; abort: AbortController }
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+const modifier = isMac ? '⌘' : 'Ctrl'
+const mobile = () => window.matchMedia('(max-width: 780px)').matches
+const storageError =
+  'Could not save to this browser. Check available space and site storage permissions.'
+const byDate = (a: Chat, b: Chat) => b.updated - a.updated
+
+function App() {
+  const [chats, setChats] = useState<Chat[]>([])
+  const [images, setImages] = useState<Artwork[]>([])
+  const [keys, setKeys] = useState<Keys>({})
+  const [ready, setReady] = useState(false)
+  const [dark, setDark] = useState(() => getSetting('dark', false))
+  const [collapsed, setCollapsed] = useState(() => getSetting('collapsed', false))
+  const [drawer, setDrawer] = useState(false)
+  const [recents, setRecents] = useState(true)
+  const [modal, setModal] = useState<Modal>()
+  const [keyTarget, setKeyTarget] = useState<Provider>()
+  const [selectedImage, setSelectedImage] = useState<Artwork>()
+  const [editing, setEditing] = useState<Chat>()
+  const [notice, notify] = useState('')
+  const [model, setModel] = useState<Model>(() => getSetting('chat', firstModel('chat')))
+  const [current, setCurrent] = useState('')
+  const [draft, change] = useState<Draft>({ text: '' })
+  const [jobs, setJobs] = useState<Job[]>([])
+  const input = useRef<HTMLTextAreaElement>(null)
+  const active = chats.find((c) => c.id === current)
+  const library = current === 'library'
+  const job = jobs.find((j) => j.id === current)
+  const welcome = !active && !library
+  const imageChat = chats.find((c) => c.id === selectedImage?.chatId)
+  const close = () => setModal(undefined)
+  const focus = () => requestAnimationFrame(() => input.current?.focus())
+  const openKeys = (id?: Provider) => {
+    setDrawer(false)
+    setKeyTarget(id)
+    setModal('keys')
+  }
+
+  useEffect(() => {
+    loadWorkspace()
+      .then(({ chats, images, keys }) => {
+        setChats(chats)
+        setImages(images)
+        setKeys(keys)
+        let last: Chat | undefined
+        try {
+          last = chats.find((c) => c.id === sessionStorage.getItem('folio.current'))
+        } catch {}
+        if (last) {
+          setCurrent(last.id)
+          setModel(last.model)
+        }
+        setReady(true)
+      })
+      .catch(() => notify(storageError))
+  }, [])
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    setSetting('dark', dark)
+  }, [dark])
+  useEffect(() => {
+    if (!ready) return
+    document.title = (active?.title ?? (library ? 'Image library' : 'New chat')) + ' — Folio'
+    try {
+      sessionStorage.setItem('folio.current', current)
+    } catch {}
+  }, [ready, current, active?.title, library])
+  useEffect(() => {
+    if (!notice || !ready) return
+    const timer = setTimeout(() => notify(''), 5500)
+    return () => clearTimeout(timer)
+  }, [notice, ready])
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (modal) return
+      if (e.key === 'Escape') setDrawer(false)
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === 'k') {
+          e.preventDefault()
+          setModal('search')
+        }
+        if (e.shiftKey && e.key.toLowerCase() === 'o') {
+          e.preventDefault()
+          start()
+        }
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  })
+
+  function preferred(mode: Mode) {
+    const saved = getSetting(mode, firstModel(mode))
+    if (keys[saved.provider]) return saved
+    const id = providerIds.find((p) => keys[p] && supports(p, mode))
+    return id ? firstModel(mode, id) : saved
+  }
+  function pick(next: Model) {
+    setModel(next)
+    setSetting(next.mode, next)
+    if (model.mode !== next.mode && draft.file) change({ text: draft.text })
+    focus()
+  }
+  function setMode(mode: Mode) {
+    const next = preferred(mode)
+    pick(
+      supports(model.provider, mode) &&
+        model.provider !== next.provider &&
+        (keys[model.provider] || !keys[next.provider])
+        ? firstModel(mode, model.provider)
+        : next,
+    )
+  }
+  function navigate(id: string) {
+    setDrawer(false)
+    close()
+    setCurrent(id)
+    change({ text: '' })
+  }
+  function start(mode: Mode = 'chat') {
+    navigate('')
+    setModel(preferred(mode))
+    focus()
+  }
+  function open(chat: Chat) {
+    navigate(chat.id)
+    setModel(chat.model)
+  }
+  function showImage(image: Artwork) {
+    setSelectedImage(image)
+    setModal('view')
+  }
+  function merge(chat: Chat) {
+    setChats((old) => [chat, ...old.filter((c) => c.id !== chat.id)].sort(byDate))
+  }
+
+  async function send(retry = false) {
+    if (job || !ready) return
+    const original = retry ? active?.messages.at(-2) : null
+    const text = original?.content ?? draft.text.trim()
+    if (!text) {
+      focus()
+      return
+    }
+    if (text.length > (model.mode === 'chat' ? 60000 : 16000))
+      return notify('This prompt is too long. Shorten it and try again.')
+    if (!keys[model.provider]) return openKeys(model.provider)
+    const ask: Message = {
+      role: 'user',
+      content: text,
+      model,
+      file: model.mode === 'chat' ? (retry ? original?.file : draft.file) : undefined,
+    }
+    const previous = active?.messages ?? []
+    const chat: Chat = {
+      id: active?.id ?? crypto.randomUUID(),
+      title: active?.title ?? text.replace(/\s+/g, ' ').slice(0, 65),
+      updated: Date.now(),
+      model,
+      messages: [...previous.slice(0, retry ? -2 : undefined), ask],
+    }
+    const abort = new AbortController()
+    setJobs((old) => [...old, { id: chat.id, abort }])
+    setCurrent(chat.id)
+    merge(chat)
+    if (!retry) change({ text: '' })
+    if (!mobile()) focus()
+    const answer: Message = { role: 'assistant', content: '', model }
+    let art: Artwork | undefined
+    const withReply = (): Chat => ({ ...chat, messages: [...chat.messages, { ...answer }] })
+    try {
+      const key = await readKey(model.provider)
+      if (!key) throw new Error('Add the API key again in API keys.')
+      // Leave a retryable state if the browser closes before the provider responds.
+      await saveChat({
+        ...chat,
+        messages: [...chat.messages, { ...answer, error: 'Generation was interrupted.' }],
+      })
+      const blob = await generate(model, chat.messages, key, abort.signal, (value) => {
+        answer.content = value
+        merge(withReply())
+      })
+      if (blob) {
+        art = {
+          id: crypto.randomUUID(),
+          chatId: chat.id,
+          created: Date.now(),
+          model,
+          prompt: text,
+          blob,
+        }
+        answer.imageId = art.id
+        setImages((old) => [art!, ...old])
+      }
+    } catch (error) {
+      answer.error = abort.signal.aborted
+        ? 'Generation stopped.'
+        : error instanceof DOMException
+          ? storageError
+          : error instanceof TypeError
+            ? 'Network error. Check your connection and try again.'
+            : error instanceof Error
+              ? error.message
+              : 'Could not generate a reply.'
+    } finally {
+      const result = withReply()
+      merge(result)
+      try {
+        await saveChat(result, art)
+      } catch {
+        notify(storageError + ' This result is only available until you reload.')
+      }
+      setJobs((old) => old.filter((j) => j.id !== chat.id))
+    }
+  }
+
+  async function editChat(deleting: boolean) {
+    if (!editing) return
+    try {
+      if (deleting) {
+        await removeChat(editing.id)
+        setChats((old) => old.filter((c) => c.id !== editing.id))
+        if (current === editing.id) start()
+      } else if (editing.title.trim()) {
+        const changed = { ...editing, title: editing.title.trim() }
+        await saveChat(changed)
+        merge(changed)
+      }
+    } catch {
+      notify(storageError)
+    }
+    close()
+  }
+  const sideClass = 'sidebar' + (collapsed ? ' collapsed' : '') + (drawer ? ' drawer' : '')
+  return (
+    <div className="app">
+      {drawer && (
+        <button aria-label="Close navigation" className="scrim" onClick={() => setDrawer(false)} />
+      )}
+      <aside className={sideClass}>
+        <div className="brand row">
+          <img src="/folio.svg" alt="" />
+          Folio
+          <span className="spacer" />
+          <button
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            className="icon"
+            onClick={() => {
+              if (mobile()) setDrawer(false)
+              else {
+                setCollapsed(true)
+                setSetting('collapsed', true)
+              }
+            }}
+          >
+            {drawer ? <X /> : <PanelLeft />}
+          </button>
+        </div>
+        <nav>
+          <button className="new row" onClick={() => start()}>
+            <Plus size={20} />
+            New chat
+            <span className="spacer" />
+            <kbd>{modifier} ⇧ O</kbd>
+          </button>
+          <button
+            className="row"
+            onClick={() => {
+              setDrawer(false)
+              setModal('search')
+            }}
+          >
+            <Search />
+            Search chats
+            <span className="spacer" />
+            <kbd>{modifier} K</kbd>
+          </button>
+          <button className={'row ' + (library ? 'selected' : '')} onClick={() => navigate('library')}>
+            <Images />
+            Image library
+          </button>
+        </nav>
+        <div className="recents">
+          <button
+            className="row recent-label"
+            aria-expanded={recents}
+            onClick={() => setRecents(!recents)}
+          >
+            Recent chats
+            <ChevronDown size={14} />
+          </button>
+          {recents && (
+            <div className="history">
+              {!chats.length && ready && <p>Your chats will appear here.</p>}
+              {chats.map((c) => (
+                <div key={c.id} className={'history-row row ' + (c.id === current ? 'selected' : '')}>
+                  <button className="row" title={c.title} onClick={() => open(c)}>
+                    <MessageSquare size={15} />
+                    <span>{c.title}</span>
+                  </button>
+                  {!jobs.some((j) => j.id === c.id) && (
+                    <button
+                      className="icon"
+                      aria-label={'Edit ' + c.title}
+                      onClick={() => {
+                        setEditing(c)
+                        setModal('edit')
+                      }}
+                    >
+                      <MoreHorizontal />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <button
+          aria-label="Workspace settings"
+          className="profile row"
+          onClick={() => {
+            setDrawer(false)
+            setModal('settings')
+          }}
+        >
+          <span className="avatar" />
+          <span>
+            <strong>Personal</strong>
+            <small>Local workspace</small>
+          </span>
+          <span className="spacer" />
+          <Settings />
+        </button>
+      </aside>
+      <main>
+        <header className="topbar row">
+          <button
+            className={'icon expand ' + (collapsed ? 'show' : '')}
+            aria-label="Open sidebar"
+            onClick={() => {
+              if (mobile()) setDrawer(true)
+              else {
+                setCollapsed(false)
+                setSetting('collapsed', false)
+              }
+            }}
+          >
+            <PanelLeft className="desktop" />
+            <Menu className="mobile" />
+          </button>
+          {!library && (
+            <button
+              className="model row"
+              aria-label={'Choose model, ' + label(model)}
+              onClick={() => setModal('models')}
+            >
+              <Logo id={model.provider} />
+              <span>{label(model)}</span>
+              <ChevronDown size={16} />
+            </button>
+          )}
+          <span className="spacer" />
+          <button
+            className="icon theme"
+            title={dark ? 'Light mode' : 'Dark mode'}
+            aria-label="Toggle theme"
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button className="key-button row" onClick={() => openKeys()}>
+            <KeyRound size={16} />
+            API keys
+          </button>
+        </header>
+        {library ? (
+          <Library images={images} view={showImage} create={() => start('image')} />
+        ) : (
+          <div className={'conversation ' + (welcome ? 'welcome' : '')}>
+            {active && (
+              <Transcript
+                key={active.id}
+                chat={active}
+                images={images}
+                busy={!!job}
+                view={showImage}
+                retry={() => send(true)}
+                keys={() => openKeys(model.provider)}
+              />
+            )}
+            <div className="stage">
+              {welcome && (
+                <div className="intro">
+                  <Scenery />
+                  <h1>{model.mode === 'image' ? 'What can I create?' : 'How can I help you?'}</h1>
+                </div>
+              )}
+              <Composer
+                key={current}
+                input={input}
+                draft={draft}
+                change={change}
+                busy={!!job}
+                mode={model.mode}
+                setMode={setMode}
+                send={() => send()}
+                stop={() => job?.abort.abort()}
+                notice={notify}
+                welcome={welcome}
+              />
+            </div>
+          </div>
+        )}
+        {!library && <footer>Folio can make mistakes. Check important information.</footer>}
+      </main>
+      {modal === 'keys' && (
+        <KeyManager
+          close={close}
+          keys={keys}
+          initial={keyTarget}
+          update={(next, p) => {
+            setKeys(next)
+            if (next[p] && !keys[model.provider] && p !== model.provider && supports(p, model.mode)) {
+              const chosen = firstModel(model.mode, p)
+              setModel(chosen)
+              setSetting(model.mode, chosen)
+            }
+            notify(next[p] ? 'API key saved in this browser.' : 'API key removed.')
+          }}
+        />
+      )}
+      {modal === 'models' && (
+        <Models current={model} keys={keys} pick={pick} manage={() => openKeys()} close={close} />
+      )}
+      {modal === 'search' && <SearchChats chats={chats} open={open} close={close} />}
+      {modal === 'settings' && (
+        <Dialog title="Workspace settings" close={close}>
+          <div className="settings">
+            <button className="row" onClick={() => setDark(!dark)}>
+              <Moon />
+              Dark mode
+              <span className="spacer" />
+              {dark ? <Check /> : 'Off'}
+            </button>
+            <button className="row" onClick={() => openKeys()}>
+              <KeyRound />
+              Manage API keys
+              <span className="spacer" />
+              {Object.keys(keys).length} saved
+            </button>
+            <div className="note">
+              <LockKeyhole />
+              <span>
+                Your {chats.length} chats and {images.length} images are stored only in this browser.
+                Clearing site data removes them and all saved keys. Download images you want to keep.
+              </span>
+            </div>
+            <p className="muted">
+              Chat requests include recent messages and text attachments. Switching models shares that
+              context with the new provider. Image requests send only the current prompt. Dictation uses
+              your browser’s speech service.
+            </p>
+          </div>
+        </Dialog>
+      )}
+      {modal === 'edit' && editing && (
+        <Dialog title="Edit chat" close={close}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              editChat(false)
+            }}
+          >
+            <input
+              data-focus
+              aria-label="Chat name"
+              maxLength={120}
+              value={editing.title}
+              onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+            />
+            <div className="row actions">
+              <button type="button" className="danger row" onClick={() => setModal('delete')}>
+                <Trash2 />
+                Delete chat
+              </button>
+              <span className="spacer" />
+              <button disabled={!editing.title.trim()} className="primary">
+                <PenLine />
+                Save
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+      {modal === 'delete' && (
+        <Dialog title="Delete chat?" close={close}>
+          <p>This removes the conversation permanently. Its images will stay in your library.</p>
+          <div className="row actions">
+            <span className="spacer" />
+            <button onClick={close}>Cancel</button>
+            <button className="primary" onClick={() => editChat(true)}>
+              Delete
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {modal === 'view' && selectedImage && (
+        <Lightbox
+          image={selectedImage}
+          close={close}
+          go={imageChat ? () => open(imageChat) : undefined}
+          remove={async () => {
+            try {
+              await removeImage(selectedImage.id)
+              setImages((old) => old.filter((i) => i.id !== selectedImage.id))
+              close()
+            } catch {
+              notify(storageError)
+            }
+          }}
+        />
+      )}
+      {notice && !modal && (
+        <div role="status" className="toast">
+          {notice}
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

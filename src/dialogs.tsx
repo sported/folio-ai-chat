@@ -1,0 +1,324 @@
+import { useState, useEffect, useRef, type ReactNode } from 'react'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LockKeyhole,
+  MessageSquare,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { providerIds, providers, label, supports, type Model, type Provider } from './providers'
+import { listKeys, writeKey, type Chat, type Keys } from './storage'
+
+export function Logo({ id }: { id: Provider }) {
+  return <img className={'logo ' + id} src={providers[id].logo} alt="" width="20" height="20" />
+}
+export function Dialog({
+  title,
+  children,
+  close,
+  wide = false,
+}: {
+  title: string
+  children: ReactNode
+  close: () => void
+  wide?: boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = ref.current!
+    d.showModal()
+    d.querySelector<HTMLInputElement>('[data-focus]')?.focus()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={close}
+      className={wide ? 'wide' : ''}
+      onClick={(e) => {
+        if (e.target === ref.current) close()
+      }}
+    >
+      <section className="dialog-inner">
+        <header>
+          <h2>{title}</h2>
+          <button autoFocus aria-label="Close" className="icon" onClick={close}>
+            <X />
+          </button>
+        </header>
+        {children}
+      </section>
+    </dialog>
+  )
+}
+
+export function KeyManager({
+  keys,
+  initial,
+  update,
+  close,
+}: {
+  keys: Keys
+  initial?: Provider
+  update: (keys: Keys, p: Provider) => void
+  close: () => void
+}) {
+  const [selected, select] = useState(initial)
+  const [value, setValue] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [removing, setRemoving] = useState(false)
+  function open(provider?: Provider) {
+    setValue('')
+    setVisible(false)
+    setRemoving(false)
+    setError('')
+    select(provider)
+  }
+  async function save(value: string) {
+    if (!selected || busy) return
+    if (value && !/^[!-~]{5,2048}$/.test(value)) {
+      setError('Enter a key without spaces or line breaks.')
+      return
+    }
+    setBusy(true)
+    try {
+      await writeKey(selected, value)
+      const next = await listKeys()
+      update(next, selected)
+      if (initial && value) close()
+      else open()
+    } catch {
+      setError('Could not save this change. Allow browser storage and use HTTPS.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog title="API keys" close={close}>
+      <p className="muted">Add your own provider keys. Usage is billed directly by each provider.</p>
+      <div className="key-list">
+        {providerIds.map((id) => (
+          <div className={'key-row ' + (selected === id ? 'active' : '')} key={id}>
+            <button
+              className="row"
+              aria-expanded={selected === id}
+              disabled={busy}
+              onClick={() => open(selected === id ? undefined : id)}
+            >
+              <Logo id={id} />
+              <strong>{providers[id].name}</strong>
+              <span className="spacer" />
+              {keys[id] ? (
+                <span className="hint">
+                  <Check size={14} /> ••••{keys[id]}
+                </span>
+              ) : (
+                <span className="muted">Add key</span>
+              )}
+              <ChevronRight size={16} />
+            </button>
+            {id === selected && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (value.trim()) save(value.trim())
+                }}
+              >
+                <div className="key-input">
+                  <input
+                    data-focus
+                    type={visible ? 'text' : 'password'}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={2048}
+                    aria-label={providers[id].name + ' API key'}
+                    placeholder={keys[id] ? 'Paste replacement key' : 'Paste API key'}
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label={visible ? 'Hide key' : 'Show key'}
+                    onClick={() => setVisible(!visible)}
+                  >
+                    {visible ? <EyeOff /> : <Eye />}
+                  </button>
+                </div>
+                {error && <p role="alert">{error}</p>}
+                <div className="row">
+                  <a href={providers[id].url} target="_blank" rel="noreferrer">
+                    Get API key <ArrowUpRight size={14} />
+                  </a>
+                  <span className="spacer" />
+                  {keys[id] && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="danger"
+                      aria-label="Remove key"
+                      onClick={() => (removing ? save('') : setRemoving(true))}
+                    >
+                      {removing ? 'Confirm removal' : <Trash2 size={17} />}
+                    </button>
+                  )}
+                  <button className="primary" disabled={busy || !value.trim()}>
+                    Save key
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="note">
+        <LockKeyhole size={16} />
+        <span>
+          Keys are encrypted in this browser. Anyone using this browser profile can use them. Requests
+          pass through Folio’s server to the selected provider. Folio doesn’t store keys on the server.
+        </span>
+      </div>
+    </Dialog>
+  )
+}
+
+export function Models({
+  current,
+  keys,
+  pick,
+  manage,
+  close,
+}: {
+  current: Model
+  keys: Keys
+  pick: (m: Model) => void
+  manage: () => void
+  close: () => void
+}) {
+  const [custom, setCustom] = useState('')
+  const [provider, setProvider] = useState(current.provider)
+  const ids = providerIds.filter((id) => supports(id, current.mode))
+  const choose = (provider: Provider, id: string) => {
+    pick({ provider, id, mode: current.mode })
+    close()
+  }
+  return (
+    <Dialog title={current.mode === 'chat' ? 'Chat model' : 'Image model'} close={close}>
+      {current.mode === 'chat' && (
+        <p className="muted">
+          The selected provider receives recent messages and text attachments when you send your next
+          message.
+        </p>
+      )}
+      <div className="model-list">
+        {ids
+          .sort((a, b) => Number(!!keys[b]) - Number(!!keys[a]))
+          .map((id) => (
+            <div key={id}>
+              <div className="row model-heading">
+                <Logo id={id} />
+                <strong>{providers[id].name}</strong>
+                <span className="spacer" />
+                {keys[id] ? <span className="hint">Key saved</span> : <span>Key needed</span>}
+              </div>
+              {Object.entries(providers[id][current.mode]).map(([model, name]) => (
+                <button key={model} className="row" onClick={() => choose(id, model)}>
+                  {name}
+                  <span className="spacer" />
+                  {id === current.provider && current.id === model && <Check size={17} />}
+                </button>
+              ))}
+            </div>
+          ))}
+      </div>
+      <details>
+        <summary>Custom model ID</summary>
+        <form
+          className="custom row"
+          onSubmit={(e) => {
+            e.preventDefault()
+            choose(provider, custom.trim())
+          }}
+        >
+          <select
+            aria-label="Provider"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as Provider)}
+          >
+            {ids.map((id) => (
+              <option key={id} value={id}>
+                {providers[id].name}
+              </option>
+            ))}
+          </select>
+          <input
+            required
+            placeholder="Model ID"
+            aria-label="Model ID"
+            pattern="[A-Za-z0-9][a-zA-Z0-9._:\-]{0,119}"
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+          />
+          <button className="primary">Use</button>
+        </form>
+      </details>
+      <button className="manage row" onClick={manage}>
+        <KeyRound size={17} /> Manage API keys
+      </button>
+    </Dialog>
+  )
+}
+
+export function SearchChats({
+  chats,
+  open,
+  close,
+}: {
+  chats: Chat[]
+  open: (c: Chat) => void
+  close: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const items = chats.filter(
+    (c) =>
+      c.title.toLowerCase().includes(needle) ||
+      c.messages.some((m) => m.content.toLowerCase().includes(needle)),
+  )
+  return (
+    <Dialog title="Search chats" close={close}>
+      <div className="search">
+        <Search />
+        <input
+          data-focus
+          placeholder="Search titles and messages"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+      <div className="results">
+        {items.length ? (
+          items.map((c) => (
+            <button key={c.id} className="row" onClick={() => open(c)}>
+              <MessageSquare size={17} />
+              <span>{c.title}</span>
+              <small>{label(c.model)}</small>
+            </button>
+          ))
+        ) : (
+          <p className="muted">{chats.length ? 'No matching chats.' : 'Your chats will appear here.'}</p>
+        )}
+      </div>
+    </Dialog>
+  )
+}
