@@ -216,8 +216,8 @@ export function Models({
     <Dialog title={current.mode === 'chat' ? 'Chat model' : 'Image model'} close={close}>
       {current.mode === 'chat' && (
         <p className="muted">
-          The selected provider receives recent messages and text attachments when you send your next
-          message.
+          The provider receives recent text and files, plus up to four pictures you sent to that
+          provider. For image creation, choose Create image in the composer.
         </p>
       )}
       <div className="model-list">

@@ -8,8 +8,8 @@ Folio is a personal, browser-local chat and image workspace. Bookmark the produc
 
 1. Open **API keys**. Choose a provider and follow **Get API key** if you need a key. Enable API billing with the provider as needed.
 2. Paste the key into the app and select **Save key**. Saving a key stores it locally. Its first use checks it with the provider.
-3. Pick a model from the upper left. Use **Custom model ID** to enter another compatible model. Send with Enter and add a line with Shift+Enter. Use the plus button for one plain-text or code attachment up to 100 KB.
-4. Click **Create image** or open **Tools** in an existing chat. Choose an image model and send a description. Select a generated image in **Image library** to download it, open its chat or delete the image. Click the image mode chip in the composer to return to text chat.
+3. Pick a model from the upper left. Use **Custom model ID** to enter another compatible model. Send with Enter and add a line with Shift+Enter. Use **+** to attach a text or code file up to 100 KB, or paste images directly into the composer.
+4. Ask for an image directly or select **Create image**. Choose an image model and send a description. Select a generated image in **Image library** to download it, open its chat or delete the image. Click the image mode chip in the composer to return to text chat.
 5. Press Ctrl+K or Command+K to search chats. Use the menu next to a conversation to rename or delete it. Deleting a chat keeps its saved images.
 
 | Provider | Chat API | Image API |
@@ -21,6 +21,14 @@ Folio is a personal, browser-local chat and image workspace. Bookmark the produc
 | DeepSeek | Chat Completions | — |
 | Mistral | Chat Completions | — |
 
+## Working with images
+
+- Paste an image from the clipboard with Ctrl+V or Command+V. You can also drag images into the composer or use **+**. Preview a thumbnail or remove it before sending. Send up to four pictures at once. PNG, JPEG, WebP, GIF and BMP files up to 25 MB each are resized locally to fit the request. Animated images use a single frame.
+- Ask a vision model such as Grok 4.3, GPT, Claude, Gemini or a compatible Mistral model about an image. Sending a picture without a question asks for a description. The current DeepSeek presets are text-only.
+- Try “Draw a fox in a snowy forest” in a Grok 4.3 chat. Folio shows the image model in the composer, sends the prompt to Grok Imagine with the same xAI key, and keeps Grok 4.3 selected for your next turn. OpenAI and Gemini have equivalent image routes. Click the × on the image chip before sending to request a text reply instead.
+- Use **Create image** or start a prompt with `/image` to force generation. Paste a reference image to edit it. If your current provider has no image model, select a compatible provider first. For less direct requests, Grok and OpenAI can also suggest a contextual image prompt for you to review. Click **Generate with** to use it.
+- Generated images are saved in **Image library**. Pasted inputs stay with their messages. Generation and editing may incur separate charges.
+
 Model availability and usage charges depend on your provider account. A consumer chat subscription may not include API credits.
 
 ## Privacy and persistence
@@ -28,7 +36,7 @@ Model availability and usage charges depend on your provider account. A consumer
 - IndexedDB stores chats, attachments and generated image blobs on this device. No account, Supabase project or shared database is required. Clearing site data, private browsing or browser eviction can remove saved data. Download important images.
 - Keys use Web Crypto AES-GCM with a fresh IV and a non-extractable device key in IndexedDB. The browser can decrypt keys automatically. Anyone with access to this browser profile can use them. Use a trusted personal device. Remove keys in **API keys** and revoke them at the provider to disable them.
 - The same-origin Vercel function forwards requests over HTTPS to fixed provider endpoints. It uses only the selected key. It doesn't save keys, prompts or results, and avoids logging raw provider errors. Provider terms and retention policies apply. The app is publicly accessible and the project owner may incur hosting usage.
-- A chat request includes up to 99 recent messages and 245,000 characters, including attached text. Changing providers in a thread sends that context to the newly selected provider on the next message. Failed turns and image turns are skipped. Image requests only send the current prompt. Browser dictation, when available, uses your browser's speech service.
+- A chat request includes up to 99 recent messages and 245,000 characters, including attached text. Changing providers in a thread sends the text context to the newly selected provider on the next message. Only the four most recent pictures from the same provider are eligible for follow-up questions. Failed turns and image generation turns are skipped. Requests for generation or editing send the prompt and any attached reference images. Browser dictation, when available, uses your browser's speech service.
 
 ## Development
 

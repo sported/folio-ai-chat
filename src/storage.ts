@@ -1,3 +1,4 @@
+import type { PictureInput } from './images'
 import { openDB, type DBSchema } from 'idb'
 import type { Provider, Model } from './providers'
 
@@ -5,6 +6,8 @@ export type Message = {
   role: 'assistant' | 'user'
   content: string
   imageId?: string
+  pictures?: PictureInput[]
+  imagePrompt?: string
   model: Model
   file?: { name: string; content: string }
   error?: string

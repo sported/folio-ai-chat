@@ -1170,7 +1170,8 @@ details {
 }
 .toast {
   position: fixed;
-  bottom: 44px;
+  top: 70px;
+  pointer-events: none;
   left: 50%;
   transform: translateX(-50%);
   border-radius: 14px;
@@ -1488,5 +1489,117 @@ details {
   * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+.picture-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 3px 13px;
+}
+.attached-picture {
+  position: relative;
+  width: clamp(48px, 14vw, 78px);
+  aspect-ratio: 1;
+}
+.thumbnail,
+.thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.thumbnail {
+  border: 1px solid var(--line);
+  cursor: zoom-in;
+}
+.attached-picture .remove-picture {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  color: var(--ink);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.remove-picture:hover {
+  background: var(--shade);
+}
+.user-msg .picture-strip {
+  margin: 2px 0 10px;
+  justify-content: flex-end;
+}
+.user-msg .attached-picture {
+  width: clamp(74px, 23vw, 138px);
+}
+.user-msg .attached-picture:only-child {
+  width: clamp(130px, 43vw, 240px);
+  aspect-ratio: auto;
+  max-width: 100%;
+}
+.user-msg .attached-picture:only-child img {
+  max-height: 240px;
+  object-fit: contain;
+}
+.image-pill {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.image-pill span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.image-proposal {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 15px;
+  border-radius: 16px;
+  max-width: 580px;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.image-proposal p {
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+}
+.image-proposal button {
+  color: var(--link);
+  font-weight: 600;
+}
+@media (max-width: 570px) {
+  .create-inline .create-label {
+    display: none;
+  }
+  .create-inline {
+    padding-inline: 6px;
+  }
+  .image-pill {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .docked .picture-strip {
+    max-height: 80px;
+    overflow: auto;
+    padding: 5px;
+    margin-block: -4px 3px;
+  }
+}
+@media (max-width: 570px) {
+  .create-inline > span {
+    text-transform: capitalize;
+  }
+}
+@media (max-width: 365px) {
+  .create-inline > span {
+    display: none;
   }
 }

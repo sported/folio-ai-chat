@@ -152,17 +152,188 @@ test('retry excludes an unsent draft and its attachment', async ({ page }) => {
   await input.press('Enter')
   await expect(page.getByText('Please retry.')).toBeVisible()
   await input.fill('Draft')
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: 'draft.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Draft attachment'),
-    })
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'draft.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Draft attachment'),
+  })
   await expect(page.getByText('draft.txt')).toBeVisible()
   await button(page, 'Try again').click()
   await expect(page.getByText('Success')).toBeVisible()
   expect(sent[1]).toEqual(sent[0])
   await expect(input).toHaveValue('Draft')
   await expect(page.getByText('draft.txt')).toBeVisible()
+})
+
+async function pasteImage(page: Page) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('textbox', { name: 'Message' }).focus()
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 720
+    canvas.height = 480
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#9ac8ea'
+    ctx.fillRect(0, 0, 720, 480)
+    ctx.fillStyle = '#fa744a'
+    ctx.beginPath()
+    ctx.arc(340, 250, 100, 0, Math.PI * 2)
+    ctx.fill()
+    const image = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)))
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })])
+  })
+  await page.keyboard.press('Control+v')
+  await expect(page.locator('.composer .thumbnail')).toBeVisible()
+}
+async function observeRequests(page: Page) {
+  const requests: any[] = []
+  await page.route('**/api/generate', async (r) => {
+    const body = r.request().postDataJSON()
+    requests.push(body)
+    if (body.mode === 'image') await r.fulfill({ contentType: 'image/png', body: png })
+    else
+      await r.fulfill({
+        contentType: 'application/x-ndjson',
+        body: '{"text":"A circle."}\n{"done":true}\n',
+      })
+  })
+  return requests
+}
+
+test('paste from the system clipboard, preview, remove and ask Grok about it', async ({ page }) => {
+  const requests = await observeRequests(page)
+  await addKey(page, 'xAI · Grok')
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await input.fill('What is in this image?')
+  await pasteImage(page)
+  await expect(input).toHaveValue('What is in this image?')
+  await button(page, /Preview image/).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await button(page, 'Close').click()
+  await button(page, /Remove image/).click()
+  await expect(page.locator('.thumbnail')).toHaveCount(0)
+  await pasteImage(page)
+  await button(page, 'Send message').click()
+  await expect(page.getByText('A circle.')).toBeVisible()
+  expect(requests[0]).toMatchObject({ provider: 'grok', model: 'grok-4.3', mode: 'chat' })
+  expect(requests[0].messages[0].images[0]).toMatch(/^data:image\/png;base64,/)
+  await page.reload()
+  await expect(page.locator('.user-msg .thumbnail img')).toBeVisible()
+  await input.fill('What color is it?')
+  await input.press('Enter')
+  await expect(page.getByText('A circle.')).toHaveCount(2)
+  expect(requests[1].messages[0].images).toEqual(requests[0].messages[0].images)
+  await addKey(page, 'OpenAI', 'mock-only-example-0987')
+  await button(page, /Choose model/).click()
+  await button(page, 'GPT-5.4 mini').click()
+  await input.fill('Summarize the conversation')
+  await input.press('Enter')
+  await expect(page.getByText('A circle.')).toHaveCount(3)
+  expect(JSON.stringify(requests[2])).not.toContain('data:image/')
+})
+
+test('Grok 4.3 routes image prompts to Imagine, keeps chat model, and saves results', async ({
+  page,
+}) => {
+  const requests = await observeRequests(page)
+  await addKey(page, 'xAI · Grok')
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await input.fill('Generate an image of a blue whale')
+  await expect(button(page, 'Switch back to chat')).toContainText('Grok Imagine')
+  await input.press('Enter')
+  await expect(page.locator('.assistant .picture img')).toBeVisible()
+  expect(requests[0]).toMatchObject({ provider: 'grok', model: 'grok-imagine-image', mode: 'image' })
+  await expect(button(page, 'Choose model, Grok 4.3')).toBeVisible()
+  await expect(button(page, 'Create image')).toBeVisible()
+  await input.fill('How do image generators work?')
+  await input.press('Enter')
+  await expect(page.getByText('A circle.')).toBeVisible()
+  expect(requests[1].mode).toBe('chat')
+  await input.fill('Draw a fox')
+  await button(page, 'Switch back to chat').click()
+  await input.press('Enter')
+  await expect(page.getByText('A circle.')).toHaveCount(2)
+  expect(requests[2].allowImageTool).toBe(false)
+  await input.fill('Can you create an image of a fox?')
+  await input.press('Enter')
+  await expect(page.locator('.assistant .picture img')).toHaveCount(2)
+  await button(page, 'Image library').click()
+  await expect(page.locator('.gallery .picture img')).toHaveCount(2)
+})
+test('pasted references can be edited from chat and image mode on a narrow screen', async ({ page }) => {
+  const requests = await observeRequests(page)
+  await page.setViewportSize({ width: 360, height: 740 })
+  await addKey(page, 'xAI · Grok')
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await pasteImage(page)
+  await input.fill('Turn this into a watercolor')
+  await button(page, 'Generate image').click()
+  await expect(page.locator('.assistant .picture img')).toBeVisible()
+  expect(requests[0].mode).toBe('image')
+  expect(requests[0].messages[0].images).toHaveLength(1)
+  await button(page, 'Create image').click()
+  await pasteImage(page)
+  await input.fill('Different colors')
+  await button(page, 'Generate image').click()
+  await expect(page.locator('.assistant .picture img')).toHaveCount(2)
+  expect(requests[1].messages).toHaveLength(1)
+  expect(requests[1].messages[0].images).toHaveLength(1)
+  expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBeTruthy()
+})
+
+test('a contextual image tool proposal waits for review, then uses the same provider key', async ({
+  page,
+}) => {
+  const requests: any[] = []
+  await page.route('**/api/generate', async (r) => {
+    const body = r.request().postDataJSON()
+    requests.push(body)
+    if (body.mode === 'image') await r.fulfill({ contentType: 'image/png', body: png })
+    else
+      await r.fulfill({
+        contentType: 'application/x-ndjson',
+        body: '{"imagePrompt":"A landscape with five blue pines"}\n{"done":true}\n',
+      })
+  })
+  await addKey(page, 'xAI · Grok')
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await input.fill('Can I see your idea as a poster?')
+  await input.press('Enter')
+  await expect(button(page, 'Generate with Grok Imagine')).toBeVisible()
+  expect(requests).toHaveLength(1)
+  expect(requests[0].allowImageTool).toBeTruthy()
+  await input.fill('Unsent draft')
+  await button(page, 'Generate with Grok Imagine').click()
+  await expect(page.locator('.assistant .picture img')).toBeVisible()
+  expect(requests[1]).toMatchObject({
+    mode: 'image',
+    model: 'grok-imagine-image',
+    messages: [{ role: 'user', content: 'A landscape with five blue pines' }],
+  })
+  await expect(input).toHaveValue('Unsent draft')
+})
+test('multi-image file selection respects limits, permits removal, and keeps the references for a retry', async ({
+  page,
+}) => {
+  const requests: any[] = []
+  await page.route('**/api/generate', async (r) => {
+    requests.push(r.request().postDataJSON())
+    if (requests.length === 1) await r.fulfill({ status: 429, json: { error: 'Retry image.' } })
+    else await r.fulfill({ contentType: 'image/png', body: png })
+  })
+  await addKey(page, 'xAI · Grok')
+  const file = { name: 'photo.png', mimeType: 'image/png', buffer: png }
+  const upload = page.locator('input[type=file]')
+  await upload.setInputFiles(Array(5).fill(file))
+  await expect(page.getByText('Attach up to four images at a time.')).toBeVisible()
+  await upload.setInputFiles(Array(3).fill(file))
+  await expect(page.locator('.composer .thumbnail')).toHaveCount(3)
+  await button(page, 'Remove photo.png').first().click()
+  await button(page, 'Create image').click()
+  await page.getByRole('textbox', { name: 'Message' }).fill('Combine them')
+  await button(page, 'Generate image').click()
+  await button(page, 'Try again').click()
+  await expect(page.locator('.assistant .picture img')).toBeVisible()
+  expect(requests[0].messages[0].images).toHaveLength(2)
+  expect(requests[1].messages).toEqual(requests[0].messages)
 })

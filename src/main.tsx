@@ -42,6 +42,7 @@ import {
   type Message,
 } from './storage'
 import { generate } from './generate'
+import { asksForImage, imageTarget } from './images'
 import { Dialog, KeyManager, Logo, Models, SearchChats } from './dialogs'
 import { Scenery } from './scenery'
 import { Composer, type Draft } from './composer'
@@ -49,7 +50,7 @@ import { Lightbox, Library } from './library'
 import { Transcript } from './transcript'
 import './style.css'
 
-type Modal = 'keys' | 'models' | 'search' | 'settings' | 'view' | 'edit' | 'delete'
+type Modal = 'imageModels' | 'keys' | 'models' | 'search' | 'settings' | 'view' | 'edit' | 'delete'
 type Job = { id: string; abort: AbortController }
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const modifier = isMac ? '⌘' : 'Ctrl'
@@ -152,7 +153,11 @@ function App() {
   function pick(next: Model) {
     setModel(next)
     setSetting(next.mode, next)
-    if (model.mode !== next.mode && draft.file) change({ text: draft.text })
+    if (model.mode !== next.mode)
+      change({
+        ...draft,
+        textOnly: next.mode === 'chat' && asksForImage(draft.text, !!draft.pictures?.length),
+      })
     focus()
   }
   function setMode(mode: Mode) {
@@ -188,22 +193,51 @@ function App() {
     setChats((old) => [chat, ...old.filter((c) => c.id !== chat.id)].sort(byDate))
   }
 
-  async function send(retry = false) {
+  const savedImage = preferred('image')
+  const direct =
+    model.mode === 'chat' &&
+    !draft.file &&
+    !draft.textOnly &&
+    asksForImage(draft.text, !!draft.pictures?.length)
+  const autoImage = direct ? imageTarget(model, savedImage) : undefined
+
+  async function send(retry = false, proposal?: Message) {
     if (job || !ready) return
-    const original = retry ? active?.messages.at(-2) : null
-    const text = original?.content ?? draft.text.trim()
+    const original = retry ? active?.messages.at(-2) : undefined
+    if (!retry && !proposal && direct && !autoImage) {
+      setModal('imageModels')
+      return
+    }
+    const target = proposal
+      ? imageTarget(proposal.model, savedImage)!
+      : retry
+        ? original?.model.mode === 'image' && model.mode === 'chat'
+          ? (imageTarget(model, savedImage) ?? original.model)
+          : model
+        : (autoImage ?? model)
+    const pictures = proposal ? proposal.pictures : retry ? original?.pictures : draft.pictures
+    const text =
+      proposal?.imagePrompt ??
+      original?.content ??
+      (draft.text.trim() ||
+        (pictures?.length && target.mode === 'chat'
+          ? 'Describe the attached image' + (pictures.length > 1 ? 's.' : '.')
+          : ''))
     if (!text) {
       focus()
       return
     }
-    if (text.length > (model.mode === 'chat' ? 60000 : 16000))
+    if (pictures?.length && target.provider === 'deepseek')
+      return notify('Choose a vision model such as Grok, GPT, Claude or Gemini to send pictures.')
+    if (text.length > (target.mode === 'chat' ? 60000 : 16000))
       return notify('This prompt is too long. Shorten it and try again.')
-    if (!keys[model.provider]) return openKeys(model.provider)
+    if (!keys[target.provider]) return openKeys(target.provider)
     const ask: Message = {
       role: 'user',
       content: text,
-      model,
-      file: model.mode === 'chat' ? (retry ? original?.file : draft.file) : undefined,
+      model: target,
+      pictures,
+      file: target.mode === 'chat' ? (retry ? original?.file : draft.file) : undefined,
     }
     const previous = active?.messages ?? []
     const chat: Chat = {
@@ -217,29 +251,40 @@ function App() {
     setJobs((old) => [...old, { id: chat.id, abort }])
     setCurrent(chat.id)
     merge(chat)
-    if (!retry) change({ text: '' })
+    if (!retry && !proposal) change({ text: '' })
     if (!mobile()) focus()
-    const answer: Message = { role: 'assistant', content: '', model }
+    const answer: Message = { role: 'assistant', content: '', model: target }
     let art: Artwork | undefined
     const withReply = (): Chat => ({ ...chat, messages: [...chat.messages, { ...answer }] })
     try {
-      const key = await readKey(model.provider)
+      const key = await readKey(target.provider)
       if (!key) throw new Error('Add the API key again in API keys.')
       // Leave a retryable state if the browser closes before the provider responds.
       await saveChat({
         ...chat,
         messages: [...chat.messages, { ...answer, error: 'Generation was interrupted.' }],
       })
-      const blob = await generate(model, chat.messages, key, abort.signal, (value) => {
-        answer.content = value
-        merge(withReply())
-      })
+      const { blob, imagePrompt } = await generate(
+        target,
+        chat.messages,
+        key,
+        abort.signal,
+        (value) => {
+          answer.content = value
+          merge(withReply())
+        },
+        !draft.textOnly || retry,
+      )
+      if (imagePrompt) {
+        answer.imagePrompt = imagePrompt
+        if (!answer.content) answer.content = 'Here’s a prompt you can use to generate the image.'
+      }
       if (blob) {
         art = {
           id: crypto.randomUUID(),
           chatId: chat.id,
           created: Date.now(),
-          model,
+          model: target,
           prompt: text,
           blob,
         }
@@ -440,6 +485,8 @@ function App() {
                 busy={!!job}
                 view={showImage}
                 retry={() => send(true)}
+                renderImage={(proposal, pictures) => send(false, { ...proposal, pictures })}
+                imageModel={savedImage}
                 keys={() => openKeys(model.provider)}
               />
             )}
@@ -456,6 +503,7 @@ function App() {
                 draft={draft}
                 change={change}
                 busy={!!job}
+                autoImage={direct ? (autoImage ? label(autoImage) : 'Choose image model') : undefined}
                 mode={model.mode}
                 setMode={setMode}
                 send={() => send()}
@@ -484,8 +532,14 @@ function App() {
           }}
         />
       )}
-      {modal === 'models' && (
-        <Models current={model} keys={keys} pick={pick} manage={() => openKeys()} close={close} />
+      {(modal === 'models' || modal === 'imageModels') && (
+        <Models
+          current={modal === 'imageModels' ? savedImage : model}
+          keys={keys}
+          pick={pick}
+          manage={() => openKeys()}
+          close={close}
+        />
       )}
       {modal === 'search' && <SearchChats chats={chats} open={open} close={close} />}
       {modal === 'settings' && (
@@ -511,9 +565,9 @@ function App() {
               </span>
             </div>
             <p className="muted">
-              Chat requests include recent messages and text attachments. Switching models shares that
-              context with the new provider. Image requests send only the current prompt. Dictation uses
-              your browser’s speech service.
+              Chat requests include recent text and up to four images sent to the selected provider.
+              Switching providers shares previous text, including text files. Image generation uses the
+              prompt and its attached references. Dictation uses your browser’s speech service.
             </p>
           </div>
         </Dialog>

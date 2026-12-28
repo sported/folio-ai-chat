@@ -131,3 +131,133 @@ for (const provider of ['openai', 'grok', 'gemini']) {
     assert.ok(Buffer.from(await res.arrayBuffer()).equals(bytes))
   })
 }
+
+const encoded =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const photo = 'data:image/png;base64,' + encoded
+const photoMessages = [{ role: 'user', content: 'What is this?', images: [photo] }]
+test('rejects remote, malformed, oversized, excessive and non-user image inputs before fetch', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', () => {
+    throw new Error()
+  })
+  for (const images of [
+    [null],
+    ['https://example.com/1.png'],
+    ['data:image/svg+xml;base64,' + encoded],
+    ['data:image/jpeg;base64,' + encoded],
+    Array(5).fill(photo),
+    ['data:image/png;base64,' + 'a'.repeat(620000)],
+  ]) {
+    const res = await ask({ messages: [{ ...photoMessages[0], images }] })
+    assert.ok([400, 413].includes(res.status))
+  }
+  assert.equal(
+    (await ask({ messages: [{ ...photoMessages[0], role: 'assistant' }, prompt.messages[0]] })).status,
+    400,
+  )
+  assert.equal((await ask({ provider: 'deepseek', messages: photoMessages })).status, 400)
+  assert.equal(mock.mock.callCount(), 0)
+})
+test('images are translated for each vision API without sending user-supplied properties', async (t) => {
+  let payload
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    payload = JSON.parse(init.body)
+    return new Response('data: [DONE]\n')
+  })
+  for (const provider of ['grok', 'openai', 'claude', 'gemini', 'mistral']) {
+    const res = await ask({ provider, messages: [{ ...photoMessages[0], extra: 'injected' }] })
+    await res.text()
+    assert.equal(res.status, 200)
+    assert.doesNotMatch(JSON.stringify(payload), /injected/)
+    assert.match(JSON.stringify(payload), /What is this/)
+    if (provider === 'claude')
+      assert.deepEqual(payload.messages[0].content[0].source, {
+        type: 'base64',
+        media_type: 'image/png',
+        data: encoded,
+      })
+    else if (provider === 'gemini')
+      assert.deepEqual(payload.contents[0].parts[0].inlineData, { mimeType: 'image/png', data: encoded })
+    else if (provider === 'mistral')
+      assert.deepEqual(payload.messages[0].content[0], { type: 'image_url', image_url: photo })
+    else assert.deepEqual(payload.input[0].content[0], { type: 'input_image', image_url: photo })
+  }
+})
+
+test('Grok 4.3 uses a single scoped image tool and returns the proposed prompt once', async (t) => {
+  let request
+  const item = {
+    type: 'function_call',
+    name: 'prepare_image',
+    arguments: JSON.stringify({ prompt: 'A tiny island', ignore: 'No' }),
+  }
+  const events = [
+    { type: 'response.output_item.done', item },
+    { type: 'response.completed', response: { output: [item] } },
+  ]
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    request = JSON.parse(init.body)
+    return new Response(events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join(''))
+  })
+  const res = await ask({ provider: 'grok', model: 'grok-4.3', allowImageTool: true })
+  assert.equal(request.model, 'grok-4.3')
+  assert.equal(request.tools[0].name, 'prepare_image')
+  assert.deepEqual(
+    (await res.text())
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s)),
+    [{ imagePrompt: 'A tiny island' }, { done: true }],
+  )
+  const plain = await ask({ provider: 'grok', allowImageTool: false })
+  assert.equal(request.tools, undefined)
+  assert.doesNotMatch(await plain.text(), /tiny island/)
+})
+
+test('Grok image creation and edits use the correct endpoints and base64 output', async (t) => {
+  let path, body
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    path = new URL(url).pathname
+    body = JSON.parse(init.body)
+    return Response.json({ data: [{ b64_json: encoded }] })
+  })
+  for (const n of [0, 1, 2]) {
+    const res = await ask({
+      provider: 'grok',
+      model: 'grok-imagine-image',
+      mode: 'image',
+      messages: [{ role: 'user', content: 'Draw the sea', images: Array(n).fill(photo) }],
+    })
+    assert.equal(path, n ? '/v1/images/edits' : '/v1/images/generations')
+    assert.equal(body.model, 'grok-imagine-image')
+    assert.equal(body.response_format, 'b64_json')
+    if (n === 1) assert.equal(body.image.url, photo)
+    if (n === 2)
+      assert.deepEqual(
+        body.images.map((i) => i.url),
+        [photo, photo],
+      )
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString('base64'), encoded)
+  }
+})
+test('OpenAI receives reference photos via multipart, Gemini via inlineData', async (t) => {
+  let request
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    request = { url, ...init }
+    return Response.json({ data: [{ b64_json: encoded }] })
+  })
+  for (const provider of ['openai', 'gemini']) {
+    const res = await ask({ provider, mode: 'image', messages: photoMessages })
+    await res.arrayBuffer()
+    if (provider === 'openai') {
+      assert.match(request.url, /images\/edits$/)
+      assert.equal(request.headers['Content-Type'], undefined)
+      assert.equal(request.body.get('image[]').type, 'image/png')
+      assert.equal(request.body.get('prompt'), 'What is this?')
+    } else {
+      const body = JSON.parse(request.body)
+      assert.equal(body.contents[0].parts[0].inlineData.data, encoded)
+      assert.ok(body.generationConfig.responseModalities.includes('IMAGE'))
+    }
+  }
+})

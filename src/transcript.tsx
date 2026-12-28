@@ -1,9 +1,11 @@
 import { memo, useRef, useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Check, Copy, RotateCcw, FileText, KeyRound } from 'lucide-react'
+import { Image, Check, Copy, RotateCcw, FileText, KeyRound } from 'lucide-react'
 import { type Artwork, type Chat, type Message } from './storage'
-import { label } from './providers'
+import { Attachment } from './attachment'
+import { imageTarget } from './images'
+import { label, type Model } from './providers'
 import { Logo } from './dialogs'
 import { Picture } from './library'
 
@@ -53,6 +55,13 @@ const ResponseText = memo(({ text }: { text: string }) => (
 function UserMessage({ message: m }: { message: Message }) {
   return (
     <div className="user-msg">
+      {!!m.pictures?.length && (
+        <div className="picture-strip">
+          {m.pictures.map((picture, i) => (
+            <Attachment key={i} picture={picture} />
+          ))}
+        </div>
+      )}
       {m.file && (
         <div className="row">
           <FileText size={16} />
@@ -69,6 +78,8 @@ export function Transcript({
   busy,
   view,
   retry,
+  renderImage,
+  imageModel,
   keys,
 }: {
   chat: Chat
@@ -76,6 +87,8 @@ export function Transcript({
   busy: boolean
   view: (image: Artwork) => void
   retry: () => void
+  renderImage: (proposal: Message, pictures: Message['pictures']) => void
+  imageModel: Model
   keys: () => void
 }) {
   const scroll = useRef<HTMLDivElement>(null)
@@ -113,6 +126,18 @@ export function Transcript({
                 {label(m.model)}
               </div>
               {m.content && <ResponseText text={m.content} />}
+              {m.imagePrompt && !m.error && (
+                <div className="image-proposal">
+                  <p>{m.imagePrompt}</p>
+                  <button
+                    className="row"
+                    disabled={busy}
+                    onClick={() => renderImage(m, chat.messages[i - 1]?.pictures)}
+                  >
+                    <Image size={17} /> Generate with {label(imageTarget(m.model, imageModel)!)}
+                  </button>
+                </div>
+              )}
               {m.imageId &&
                 (image ? <Picture image={image} view={view} /> : <p className="muted">Image removed</p>)}
               {m.error && (
@@ -136,7 +161,7 @@ export function Transcript({
         {busy && chat.messages.at(-1)?.role === 'user' && (
           <div className="row waiting" role="status">
             <Logo id={chat.model.provider} />
-            {chat.model.mode === 'image' ? 'Creating image' : 'Thinking'}
+            {chat.messages.at(-1)?.model.mode === 'image' ? 'Creating image' : 'Thinking'}
             <span>•••</span>
           </div>
         )}

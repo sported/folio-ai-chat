@@ -1,4 +1,12 @@
-import { useState, useRef, useEffect, useLayoutEffect, type RefObject } from 'react'
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  type Dispatch,
+  type SetStateAction,
+  type RefObject,
+} from 'react'
 import {
   ArrowUp,
   CodeXml,
@@ -16,6 +24,8 @@ import {
   Paperclip,
 } from 'lucide-react'
 import { type Message } from './storage'
+import { Attachment } from './attachment'
+import { maxPictures, preparePicture, type PictureInput } from './images'
 import { type Mode } from './providers'
 
 const ideas = [
@@ -123,11 +133,17 @@ function Voice({ append, notice }: { append: (t: string) => void; notice: (t: st
   )
 }
 
-export type Draft = { text: string; file?: Message['file'] }
+export type Draft = {
+  text: string
+  file?: Message['file']
+  pictures?: PictureInput[]
+  textOnly?: boolean
+}
 interface ComposerProps {
   input: RefObject<HTMLTextAreaElement | null>
   draft: Draft
-  change: (d: Draft) => void
+  change: Dispatch<SetStateAction<Draft>>
+  autoImage?: string
   busy: boolean
   mode: Mode
   setMode: (mode: Mode) => void
@@ -140,6 +156,7 @@ export function Composer({
   input,
   draft,
   change,
+  autoImage,
   busy,
   mode,
   setMode,
@@ -177,18 +194,84 @@ export function Composer({
       document.removeEventListener('keydown', escape)
     }
   }, [])
-  async function attach(file: File) {
-    if (file.size > 100000) return notice('Choose a text file smaller than 100 KB.')
-    try {
-      const content = await file.text()
-      if (content.includes('\u0000') || content.includes('\ufffd') || !content.trim())
-        return notice('Choose a nonempty UTF-8 text file.')
-      change({ text: input.current?.value ?? '', file: { name: file.name, content } })
-      input.current?.focus()
-    } catch {
-      notice('Could not read this file.')
+  const [pending, setPending] = useState(0)
+  const alive = useRef(true)
+  const processing = useRef(0)
+  const queue = useRef(Promise.resolve())
+  const image = mode === 'image'
+  const pictures = draft.pictures ?? []
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
     }
+  }, [])
+  function attach(files: File[]) {
+    if (!files.length) return
+    const photos = files.filter((file) => file.type.startsWith('image/'))
+    const docs = files.filter((file) => !file.type.startsWith('image/'))
+    if (photos.length + pictures.length + processing.current > maxPictures)
+      return notice('Attach up to four images at a time.')
+    if (docs.length && image) return notice('Choose an image to use as a reference.')
+    if (docs.length > 1) return notice('Choose one text file at a time.')
+    processing.current += photos.length
+    setPending((n) => n + 1)
+    queue.current = queue.current
+      .then(async () => {
+        if (!alive.current) return
+        let attachment: Message['file']
+        if (docs.length) {
+          const file = docs[0]
+          if (file.size > 100000) throw new Error('Choose a text file smaller than 100 KB.')
+          const content = await file.text()
+          if (content.includes('\u0000') || content.includes('\ufffd') || !content.trim())
+            throw new Error('Choose a nonempty UTF-8 text file.')
+          attachment = { name: file.name, content }
+        }
+        const prepared: PictureInput[] = []
+        for (const file of photos) prepared.push(await preparePicture(file, file.name || 'Pasted image'))
+        if (!alive.current) return
+        change((old) => ({
+          ...old,
+          file: attachment ?? old.file,
+          pictures: [...(old.pictures ?? []), ...prepared].slice(0, maxPictures),
+        }))
+        input.current?.focus()
+      })
+      .catch((e) => {
+        if (alive.current) notice(e instanceof Error ? e.message : 'Could not load attachment.')
+      })
+      .finally(() => {
+        processing.current -= photos.length
+        if (alive.current) setPending((n) => n - 1)
+      })
   }
+  useEffect(() => {
+    function pasted(event: ClipboardEvent) {
+      if (
+        event.defaultPrevented ||
+        document.querySelector('dialog[open],.sidebar.drawer') ||
+        (event.target instanceof HTMLElement &&
+          event.target !== input.current &&
+          event.target.closest('input,textarea,[contenteditable=true]'))
+      )
+        return
+      const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
+        f.type.startsWith('image/'),
+      )
+      if (!files.length) {
+        for (const item of Array.from(event.clipboardData?.items ?? [])) {
+          const file = item.type.startsWith('image/') ? item.getAsFile() : null
+          if (file) files.push(file)
+        }
+      }
+      if (!files.length) return
+      event.preventDefault()
+      attach(files)
+    }
+    document.addEventListener('paste', pasted)
+    return () => document.removeEventListener('paste', pasted)
+  })
   function choose(item: (typeof ideas)[number]) {
     setMenu(false)
     if (!item.prompts.length) {
@@ -196,15 +279,41 @@ export function Composer({
       setMode('image')
     } else setIdea(idea === item ? undefined : item)
   }
-  const image = mode === 'image'
   return (
     <div ref={area} className={'compose-area ' + (welcome ? '' : 'docked')}>
-      <div className="composer">
+      <div
+        className="composer"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files.length) {
+            e.preventDefault()
+            attach(Array.from(e.dataTransfer.files))
+          }
+        }}
+      >
+        {(pictures.length > 0 || pending > 0) && (
+          <div className="picture-strip">
+            {pictures.map((picture, i) => (
+              <Attachment
+                key={i}
+                picture={picture}
+                remove={() => change({ ...draft, pictures: pictures.filter((_, index) => index !== i) })}
+              />
+            ))}
+            {pending > 0 && (
+              <span className="muted" role="status">
+                Preparing images…
+              </span>
+            )}
+          </div>
+        )}
         {draft.file && !image && (
           <div className="row attachment">
             <FileText size={17} />
             <span>{draft.file.name}</span>
-            <button aria-label="Remove file" onClick={() => change({ text: draft.text })}>
+            <button aria-label="Remove file" onClick={() => change({ ...draft, file: undefined })}>
               <X size={15} />
             </button>
           </div>
@@ -214,37 +323,54 @@ export function Composer({
           aria-label="Message"
           rows={1}
           maxLength={image ? 16000 : 60000}
-          placeholder={image ? 'Describe the image you want to create…' : 'Ask anything…'}
+          placeholder={
+            image
+              ? pictures.length
+                ? 'Describe the changes you want…'
+                : 'Describe the image you want to create…'
+              : pictures.length
+                ? 'Ask about the image or describe an edit…'
+                : 'Ask anything…'
+          }
           value={draft.text}
-          onChange={(e) => change({ ...draft, text: e.target.value })}
+          onChange={(e) => {
+            const text = e.target.value
+            change((old) => ({ ...old, text, textOnly: !!text && old.textOnly }))
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              if (!busy) send()
+              if (!busy && !pending) send()
             }
           }}
         />
         <div className="row toolbar">
-          {!image && (
+          <input
+            hidden
+            ref={chooser}
+            type="file"
+            multiple
+            onChange={(e) => {
+              attach(Array.from(e.target.files ?? []))
+              e.target.value = ''
+            }}
+            accept={
+              'image/png,image/jpeg,image/webp,image/gif,image/bmp' +
+              (image
+                ? ''
+                : ',.txt,.csv,.md,.json,.js,.ts,.tsx,.jsx,.py,.xml,.css,.html,.yaml,.yml,.sql,text/*')
+            }
+          />
+          <button
+            className="attach icon"
+            title={image ? 'Attach reference images' : 'Attach images or a text file'}
+            aria-label={image ? 'Attach reference images' : 'Attach images or a text file'}
+            onClick={() => chooser.current?.click()}
+          >
+            <Plus />
+          </button>
+          {!image && !autoImage && (
             <>
-              <input
-                hidden
-                ref={chooser}
-                type="file"
-                onChange={(e) => {
-                  if (e.target.files?.[0]) attach(e.target.files[0])
-                  e.target.value = ''
-                }}
-                accept=".txt,.csv,.md,.json,.js,.ts,.tsx,.jsx,.py,.xml,.css,.html,.yaml,.yml,.sql,text/*"
-              />
-              <button
-                className="attach icon"
-                title="Attach a text or code file"
-                aria-label="Attach a text file"
-                onClick={() => chooser.current?.click()}
-              >
-                <Plus />
-              </button>
               <button
                 className="tools row"
                 aria-expanded={menu}
@@ -255,15 +381,34 @@ export function Composer({
               >
                 <SlidersHorizontal size={17} /> Tools
               </button>
+              {(!welcome || pictures.length > 0) && (
+                <button
+                  className="tools row create-inline"
+                  title="Create image"
+                  aria-label="Create image"
+                  onClick={() => choose(ideas[0])}
+                >
+                  <Image size={17} />
+                  <span>
+                    <span className="create-label">Create </span>image
+                  </span>
+                </button>
+              )}
             </>
           )}
-          {image && (
+          {(image || autoImage) && (
             <button
               className="image-pill row"
               title="Switch back to chat"
-              onClick={() => setMode('chat')}
+              aria-label="Switch back to chat"
+              onClick={() => {
+                if (autoImage) change({ ...draft, textOnly: true })
+                else setMode('chat')
+              }}
             >
-              <Image size={17} /> Create image <X size={15} />
+              <Image size={17} />
+              <span>{autoImage ?? (pictures.length ? 'Edit image' : 'Create image')}</span>
+              <X size={15} />
             </button>
           )}
           <div className="spacer" />
@@ -280,7 +425,8 @@ export function Composer({
           ) : (
             <button
               className="send icon"
-              aria-label={image ? 'Generate image' : 'Send message'}
+              disabled={pending > 0}
+              aria-label={image || autoImage ? 'Generate image' : 'Send message'}
               onClick={send}
             >
               <ArrowUp size={22} strokeWidth={2.4} />
@@ -296,7 +442,7 @@ export function Composer({
               }}
             >
               <Paperclip />
-              Attach text file
+              Attach images or text
             </button>
             {ideas.map((item) => (
               <button key={item.title} onClick={() => choose(item)}>
@@ -333,7 +479,7 @@ export function Composer({
           </div>
         )}
       </div>
-      {welcome && !image && (
+      {welcome && !image && !pictures.length && (
         <div className="suggestions">
           {ideas.map((item) => (
             <button key={item.title} onClick={() => choose(item)}>

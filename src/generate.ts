@@ -1,9 +1,12 @@
+import { dataURL, maxPictures } from './images'
 import type { Message } from './storage'
 import type { Model } from './providers'
 
-export function context(messages: Message[], mode: Model['mode']) {
+export async function context(messages: Message[], model: Model) {
+  const mode = model.mode
+  let remaining = maxPictures
   // Keep complete turns, omit failed requests and image outputs, and limit payload size.
-  const result: { role: Message['role']; content: string }[] = []
+  const result: { role: Message['role']; content: string; images?: string[] }[] = []
   let length = 0
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
@@ -13,12 +16,26 @@ export function context(messages: Message[], mode: Model['mode']) {
       (i < messages.length - 1 && (message.model.mode === 'image' || messages[i + 1].error))
     )
       continue
-    const content = message.file
-      ? message.content + '\n\nAttached file ' + message.file.name + ':\n' + message.file.content
-      : message.content
+    const content =
+      mode === 'image'
+        ? message.content.replace(/^\/(?:image|imagine)\s+/i, '')
+        : message.file
+          ? message.content + '\n\nAttached file ' + message.file.name + ':\n' + message.file.content
+          : message.content
     length += content.length
     if (length > 245000 || result.length === 99) break
-    result.unshift({ role: message.role, content })
+    // Never replay a previous provider's pictures to a different provider.
+    const pictures = message.model.provider === model.provider ? message.pictures : undefined
+    if (pictures?.length && pictures.length > remaining) break
+    const item: { role: Message['role']; content: string; images?: string[] } = {
+      role: message.role,
+      content,
+    }
+    if (pictures?.length) {
+      item.images = await Promise.all(pictures.map((p) => dataURL(p.blob)))
+      remaining -= pictures.length
+    }
+    result.unshift(item)
     if (mode === 'image') break
   }
   if (result[0]?.role === 'assistant') result.shift()
@@ -31,6 +48,7 @@ export async function generate(
   key: string,
   signal: AbortSignal,
   onText: (text: string) => void,
+  allowImageTool = true,
 ) {
   const response = await fetch('/api/generate', {
     method: 'POST',
@@ -42,7 +60,8 @@ export async function generate(
       provider: model.provider,
       model: model.id,
       mode: model.mode,
-      messages: context(messages, model.mode),
+      messages: await context(messages, model),
+      allowImageTool,
     }),
   })
   if (!response.ok) {
@@ -53,15 +72,18 @@ export async function generate(
     if (!/^image\/(jpeg|png|webp)$/.test(response.headers.get('content-type') ?? ''))
       throw new Error('The provider did not return an image.')
     const blob = await response.blob()
-    const bitmap = await createImageBitmap(blob)
+    const bitmap = await createImageBitmap(blob).catch(() => {
+      throw new Error('The image response was unreadable. Please try again.')
+    })
     bitmap.close()
-    return blob
+    return { blob }
   }
   if (!response.body) throw new Error('The provider returned an empty response.')
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = '',
     text = '',
-    complete = false
+    complete = false,
+    imagePrompt: string | undefined
   while (true) {
     const { value, done } = await reader.read()
     if (done) break
@@ -71,6 +93,7 @@ export async function generate(
       if (!line.trim()) continue
       const chunk = JSON.parse(line)
       if (chunk.error) throw new Error(chunk.error)
+      if (chunk.imagePrompt) imagePrompt = chunk.imagePrompt
       if (chunk.done) complete = true
       if (chunk.text) {
         text += chunk.text
@@ -78,5 +101,7 @@ export async function generate(
       }
     }
   }
-  if (!complete || !text.trim()) throw new Error('No complete reply received. Please try again.')
+  if (!complete || (!text.trim() && !imagePrompt))
+    throw new Error('No complete reply received. Please try again.')
+  return { imagePrompt }
 }
