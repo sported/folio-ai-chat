@@ -14,6 +14,7 @@ import {
   GraduationCap,
   Image,
   Lightbulb,
+  Link2,
   Mic,
   PenLine,
   Plus,
@@ -24,6 +25,8 @@ import {
   Paperclip,
 } from 'lucide-react'
 import { type Message } from './storage'
+import { Dialog } from './dialogs'
+import { imageLinks, withoutLinks, downloadImage, type ImageLink } from './imageLinks'
 import { Attachment } from './attachment'
 import { maxPictures, preparePicture, type PictureInput } from './images'
 import { type Mode } from './providers'
@@ -200,21 +203,51 @@ export function Composer({
   const queue = useRef(Promise.resolve())
   const image = mode === 'image'
   const pictures = draft.pictures ?? []
+  const downloads = useRef(new AbortController())
+  const [failed, setFailed] = useState<{ links: ImageLink[]; message: string }>()
+  const [ignored, setIgnored] = useState<string[]>([])
+  const [showURL, setShowURL] = useState(false)
+  const [linkText, setLinkText] = useState('')
+  const entry = imageLinks(linkText.trim())[0]
+  const validEntry = entry?.address === linkText.trim()
+  const candidates = imageLinks(draft.text).filter((item) => !ignored.includes(item.address))
+  const link = candidates[0]
+  function attachLinks(links: ImageLink[], text?: string) {
+    if (links.length + pictures.length + processing.current > maxPictures) {
+      notice('Attach up to four images at a time.')
+      return
+    }
+    if (text !== undefined) change((old) => ({ ...old, text }))
+    setFailed(undefined)
+    attach([], links)
+  }
+  function submit() {
+    if (busy || pending || failed) return
+    const links = candidates.filter((item) => item.direct)
+    if (links.length) {
+      attachLinks(links, withoutLinks(draft.text, links))
+      return
+    }
+    send()
+  }
   useEffect(() => {
     alive.current = true
+    downloads.current = new AbortController()
     return () => {
       alive.current = false
+      downloads.current.abort()
     }
   }, [])
-  function attach(files: File[]) {
-    if (!files.length) return
+  function attach(files: File[], links: ImageLink[] = []) {
+    if (!files.length && !links.length) return
     const photos = files.filter((file) => file.type.startsWith('image/'))
     const docs = files.filter((file) => !file.type.startsWith('image/'))
     if (photos.length + pictures.length + processing.current > maxPictures)
       return notice('Attach up to four images at a time.')
     if (docs.length && image) return notice('Choose an image to use as a reference.')
     if (docs.length > 1) return notice('Choose one text file at a time.')
-    processing.current += photos.length
+    const count = photos.length + links.length
+    processing.current += count
     setPending((n) => n + 1)
     queue.current = queue.current
       .then(async () => {
@@ -229,6 +262,10 @@ export function Composer({
           attachment = { name: file.name, content }
         }
         const prepared: PictureInput[] = []
+        for (const link of links) {
+          const file = await downloadImage(link, downloads.current.signal)
+          prepared.push(await preparePicture(file, file.name))
+        }
         for (const file of photos) prepared.push(await preparePicture(file, file.name || 'Pasted image'))
         if (!alive.current) return
         change((old) => ({
@@ -239,10 +276,14 @@ export function Composer({
         input.current?.focus()
       })
       .catch((e) => {
-        if (alive.current) notice(e instanceof Error ? e.message : 'Could not load attachment.')
+        if (!alive.current) return
+        const message =
+          e instanceof Error && !(e instanceof TypeError) ? e.message : 'Could not load attachment.'
+        if (links.length) setFailed({ message, links })
+        else notice(message)
       })
       .finally(() => {
-        processing.current -= photos.length
+        processing.current -= count
         if (alive.current) setPending((n) => n - 1)
       })
   }
@@ -265,9 +306,21 @@ export function Composer({
           if (file) files.push(file)
         }
       }
-      if (!files.length) return
+      if (files.length) {
+        event.preventDefault()
+        attach(files)
+        return
+      }
+      const pasted = event.clipboardData?.getData('text/plain') ?? ''
+      const links = imageLinks(pasted).filter((item) => item.direct)
+      if (!links.length) return
       event.preventDefault()
-      attach(files)
+      const textarea = input.current!
+      const start = textarea.selectionStart,
+        end = textarea.selectionEnd
+      const prompt = withoutLinks(pasted, links)
+      const next = prompt ? draft.text.slice(0, start) + prompt + draft.text.slice(end) : draft.text
+      attachLinks(links, next)
     }
     document.addEventListener('paste', pasted)
     return () => document.removeEventListener('paste', pasted)
@@ -309,6 +362,41 @@ export function Composer({
             )}
           </div>
         )}
+        {failed && (
+          <div className="link-error row">
+            <span role="alert">{failed.message}</span>
+            <button type="button" onClick={() => attachLinks(failed.links)}>
+              Retry
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss image error"
+              className="icon"
+              onClick={() => setFailed(undefined)}
+            >
+              <X />
+            </button>
+          </div>
+        )}
+        {link && !failed && (
+          <div className="link-action row">
+            <button
+              type="button"
+              className="row"
+              onClick={() => attachLinks([link], withoutLinks(draft.text, [link]))}
+            >
+              <Link2 size={16} /> Attach as image <span>{link.host}</span>
+            </button>
+            <button
+              aria-label="Keep link as text"
+              title="Keep link as text"
+              className="icon"
+              onClick={() => setIgnored([...ignored, link.address])}
+            >
+              <X />
+            </button>
+          </div>
+        )}
         {draft.file && !image && (
           <div className="row attachment">
             <FileText size={17} />
@@ -335,12 +423,13 @@ export function Composer({
           value={draft.text}
           onChange={(e) => {
             const text = e.target.value
+            if (ignored.length) setIgnored(ignored.filter((address) => text.includes(address)))
             change((old) => ({ ...old, text, textOnly: !!text && old.textOnly }))
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              if (!busy && !pending) send()
+              submit()
             }
           }}
         />
@@ -425,9 +514,9 @@ export function Composer({
           ) : (
             <button
               className="send icon"
-              disabled={pending > 0}
+              disabled={pending > 0 || !!failed}
               aria-label={image || autoImage ? 'Generate image' : 'Send message'}
-              onClick={send}
+              onClick={submit}
             >
               <ArrowUp size={22} strokeWidth={2.4} />
             </button>
@@ -443,6 +532,16 @@ export function Composer({
             >
               <Paperclip />
               Attach images or text
+            </button>
+            <button
+              onClick={() => {
+                setMenu(false)
+                setLinkText('')
+                setShowURL(true)
+              }}
+            >
+              <Link2 />
+              Image from URL
             </button>
             {ideas.map((item) => (
               <button key={item.title} onClick={() => choose(item)}>
@@ -479,6 +578,41 @@ export function Composer({
           </div>
         )}
       </div>
+      {showURL && (
+        <Dialog title="Image from URL" close={() => setShowURL(false)}>
+          <form
+            className="url-form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!validEntry) return
+              setShowURL(false)
+              setLinkText('')
+              attachLinks([entry])
+            }}
+          >
+            <p className="muted">
+              Use a direct HTTPS link to a public image up to 25 MB. Folio downloads it without signing
+              in.
+            </p>
+            <input
+              data-focus
+              aria-label="Image URL"
+              type="url"
+              placeholder="https://example.com/photo.jpg"
+              autoComplete="off"
+              required
+              value={linkText}
+              onChange={(event) => setLinkText(event.target.value)}
+            />
+            {linkText.trim() && !validEntry && (
+              <p role="alert">Enter a single HTTPS address without login details.</p>
+            )}
+            <button type="submit" className="primary" disabled={!validEntry}>
+              Attach image
+            </button>
+          </form>
+        </Dialog>
+      )}
       {welcome && !image && !pictures.length && (
         <div className="suggestions">
           {ideas.map((item) => (

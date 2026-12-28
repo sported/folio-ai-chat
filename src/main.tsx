@@ -75,6 +75,7 @@ function App() {
   const [notice, notify] = useState('')
   const [model, setModel] = useState<Model>(() => getSetting('chat', firstModel('chat')))
   const [current, setCurrent] = useState('')
+  const [draftId, setDraftId] = useState(0)
   const [draft, change] = useState<Draft>({ text: '' })
   const [jobs, setJobs] = useState<Job[]>([])
   const input = useRef<HTMLTextAreaElement>(null)
@@ -174,6 +175,8 @@ function App() {
     setDrawer(false)
     close()
     setCurrent(id)
+    // Cancel pending attachments even when starting over from an empty chat.
+    setDraftId((id) => id + 1)
     change({ text: '' })
   }
   function start(mode: Mode = 'chat') {
@@ -498,7 +501,7 @@ function App() {
                 </div>
               )}
               <Composer
-                key={current}
+                key={current + ':' + draftId}
                 input={input}
                 draft={draft}
                 change={change}

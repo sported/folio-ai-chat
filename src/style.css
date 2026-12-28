@@ -1603,3 +1603,55 @@ details {
     display: none;
   }
 }
+.link-action,
+.link-error {
+  border-radius: 12px;
+  background: var(--shade);
+  padding: 6px 8px 6px 13px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 3px 12px;
+  font-size: 13px;
+}
+.link-action .icon,
+.link-error .icon {
+  width: 25px;
+  height: 25px;
+}
+.link-action .icon svg,
+.link-error .icon svg {
+  width: 15px;
+  height: 15px;
+}
+.link-action > .row {
+  color: var(--link);
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  gap: 7px;
+}
+.link-action span {
+  font-weight: 400;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.link-error [role='alert'] {
+  margin: 0;
+  color: var(--ink);
+}
+.link-error button:not(.icon) {
+  color: var(--link);
+  font-weight: 600;
+}
+.url-form {
+  display: grid;
+  gap: 15px;
+}
+.url-form .primary {
+  justify-self: end;
+}
+.url-form [role='alert'] {
+  margin: 0;
+}

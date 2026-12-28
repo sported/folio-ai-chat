@@ -24,6 +24,7 @@ Folio is a personal, browser-local chat and image workspace. Bookmark the produc
 ## Working with images
 
 - Paste an image from the clipboard with Ctrl+V or Command+V. You can also drag images into the composer or use **+**. Preview a thumbnail or remove it before sending. Send up to four pictures at once. PNG, JPEG, WebP, GIF and BMP files up to 25 MB each are resized locally to fit the request. Animated images use a single frame.
+- Paste a public HTTPS image address into the message. Direct links ending in .jpg, .jpeg, .png, .webp, .gif or .bmp attach automatically. For links without a file extension, choose **Attach as image** or use **Tools → Image from URL**. Wait for the thumbnail before asking a question or describing an edit. Linked images must fit within 25 MB and 50 megapixels each. If a link opens a webpage, requires a login or blocks downloads, copy and paste the image itself.
 - Ask a vision model such as Grok 4.3, GPT, Claude, Gemini or a compatible Mistral model about an image. Sending a picture without a question asks for a description. The current DeepSeek presets are text-only.
 - Try “Draw a fox in a snowy forest” in a Grok 4.3 chat. Folio shows the image model in the composer, sends the prompt to Grok Imagine with the same xAI key, and keeps Grok 4.3 selected for your next turn. OpenAI and Gemini have equivalent image routes. Click the × on the image chip before sending to request a text reply instead.
 - Use **Create image** or start a prompt with `/image` to force generation. Paste a reference image to edit it. If your current provider has no image model, select a compatible provider first. For less direct requests, Grok and OpenAI can also suggest a contextual image prompt for you to review. Click **Generate with** to use it.
@@ -35,12 +36,13 @@ Model availability and usage charges depend on your provider account. A consumer
 
 - IndexedDB stores chats, attachments and generated image blobs on this device. No account, Supabase project or shared database is required. Clearing site data, private browsing or browser eviction can remove saved data. Download important images.
 - Keys use Web Crypto AES-GCM with a fresh IV and a non-extractable device key in IndexedDB. The browser can decrypt keys automatically. Anyone with access to this browser profile can use them. Use a trusted personal device. Remove keys in **API keys** and revoke them at the provider to disable them.
-- The same-origin Vercel function forwards requests over HTTPS to fixed provider endpoints. It uses only the selected key. It doesn't save keys, prompts or results, and avoids logging raw provider errors. Provider terms and retention policies apply. The app is publicly accessible and the project owner may incur hosting usage.
+- The generation function forwards requests over HTTPS to fixed provider endpoints. It uses only the selected key. It doesn't save keys, prompts or results, and avoids logging raw provider errors. Provider terms and retention policies apply. The app is publicly accessible and the project owner may incur hosting usage.
+- Attaching an image link sends the URL to Folio's download function on Vercel. The image host receives a request without your browser cookies or provider keys. Folio removes the attached link from the prompt and sends the resized image to the selected provider when you submit. Links left as text are included in the prompt.
 - A chat request includes up to 99 recent messages and 245,000 characters, including attached text. Changing providers in a thread sends the text context to the newly selected provider on the next message. Only the four most recent pictures from the same provider are eligible for follow-up questions. Failed turns and image generation turns are skipped. Requests for generation or editing send the prompt and any attached reference images. Browser dictation, when available, uses your browser's speech service.
 
 ## Development
 
-The project uses React, TypeScript, Vite and one Vercel Node.js function. Use Node 24 or later. No environment variables are needed.
+The project uses React, TypeScript, Vite and two Vercel Node.js functions. Use Node 24 or later. No environment variables are needed.
 
 ```sh
 npm ci
@@ -50,8 +52,8 @@ npm run test:ui
 npm run build
 ```
 
-The Vite development server runs the same handler as Vercel. Use localhost or HTTPS for Web Crypto. The UI tests use system Chromium when installed at /usr/bin/chromium. Otherwise install the Playwright browser with `npx playwright install chromium`. Tests use synthetic credentials and simulated responses. They don't spend provider credits. Set TEST_BASE to run the browser suite against a deployed URL.
+The Vite development server runs the same handlers as Vercel. Use localhost or HTTPS for Web Crypto. The UI tests use system Chromium when installed at /usr/bin/chromium. Otherwise install the Playwright browser with `npx playwright install chromium`. Tests use synthetic credentials and simulated responses. They don't spend provider credits. Set TEST_BASE to run the browser suite against a deployed URL.
 
-For updates, deploy the project root, including api/generate.js, to the existing Vercel project with the Vite preset. A static upload of dist alone omits the API. The initial deployment was uploaded directly without a Git integration.
+For updates, deploy the project root, including api/generate.js and api/image-url.js, to the existing Vercel project with the Vite preset. A static upload of dist alone omits the API. The initial deployment was uploaded directly without a Git integration.
 
 Provider icons are from LobeHub Icons. Interface icons are from Lucide. Fonts are DM Sans and Newsreader, bundled locally via Fontsource.

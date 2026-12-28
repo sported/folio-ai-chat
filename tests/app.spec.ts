@@ -337,3 +337,109 @@ test('multi-image file selection respects limits, permits removal, and keeps the
   expect(requests[0].messages[0].images).toHaveLength(2)
   expect(requests[1].messages).toEqual(requests[0].messages)
 })
+
+async function pasteText(page: Page, text: string) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('textbox', { name: 'Message' }).focus()
+  await page.evaluate((value) => navigator.clipboard.writeText(value), text)
+  await page.keyboard.press('Control+v')
+}
+
+test('pasted direct image links become attachments and the provider only receives bytes', async ({
+  page,
+}) => {
+  const requests = await observeRequests(page)
+  await addKey(page, 'xAI · Grok')
+  const link = 'https://images.example/photo.JPG?sig=mock-signed-value'
+  await page.route('**/api/image-url', async (r) => {
+    expect(r.request().postDataJSON().url).toBe(link)
+    expect(r.request().headers()['x-provider-key']).toBeUndefined()
+    await r.fulfill({ contentType: 'image/png', body: png })
+  })
+  await pasteText(page, 'Describe these colors ' + link)
+  await expect(button(page, 'Preview Image from images.example')).toBeVisible()
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await expect(input).toHaveValue('Describe these colors')
+  await input.press('Enter')
+  await expect(page.getByText('A circle.')).toBeVisible()
+  expect(requests[0].messages[0].images[0]).toMatch(/^data:image\/png;base64,/)
+  expect(JSON.stringify(requests[0])).not.toContain('mock-signed-value')
+  await page.reload()
+  await expect(page.locator('.user-msg .thumbnail img')).toBeVisible()
+})
+
+test('extensionless URLs stay as text until selected and can be used as an edit reference', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 760 })
+  const requests = await observeRequests(page)
+  await addKey(page, 'xAI · Grok')
+  let loads = 0
+  await page.route('**/api/image-url', async (r) => {
+    loads++
+    await r.fulfill({ contentType: 'image/png', body: png })
+  })
+  await pasteText(page, 'https://images.example/abc')
+  await expect(button(page, /Attach as image/)).toBeVisible()
+  expect(loads).toBe(0)
+  await button(page, /Attach as image/).click()
+  await expect(page.locator('.composer .thumbnail')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Message' }).fill('Turn this into a painting')
+  await button(page, 'Generate image').click()
+  await expect(page.locator('.assistant .picture')).toBeVisible()
+  expect(requests[0]).toMatchObject({
+    mode: 'image',
+    provider: 'grok',
+    messages: [{ content: 'Turn this into a painting' }],
+  })
+  expect(requests[0].messages[0].images).toHaveLength(1)
+  expect(loads).toBe(1)
+})
+
+test('failed image imports hold the prompt for review and can retry from the URL tool', async ({
+  page,
+}) => {
+  let loads = 0
+  await page.route('**/api/image-url', async (r) => {
+    loads++
+    if (loads === 1) return r.fulfill({ status: 415, json: { error: 'Image unavailable.' } })
+    await r.fulfill({ contentType: 'image/png', body: png })
+  })
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await input.fill('Keep this question')
+  await button(page, 'Tools').click()
+  await button(page, 'Image from URL').click()
+  await page.getByLabel('Image URL', { exact: true }).fill('https://images.example/item')
+  await button(page, 'Attach image').click()
+  await expect(page.getByText('Image unavailable.')).toBeVisible()
+  await expect(button(page, 'Send message')).toBeDisabled()
+  await button(page, 'Retry').click()
+  await expect(page.locator('.composer .thumbnail')).toBeVisible()
+  await expect(input).toHaveValue('Keep this question')
+  await button(page, 'Remove Image from images.example').click()
+  await expect(page.locator('.composer .thumbnail')).toHaveCount(0)
+})
+
+test('new chat clears a failed import and ordinary links can be sent as text', async ({ page }) => {
+  const requests = await observeRequests(page)
+  await addKey(page, 'OpenAI')
+  let loads = 0
+  await page.route('**/api/image-url', async (r) => {
+    loads++
+    await r.fulfill({ status: 422, json: { error: 'Cannot fetch this picture.' } })
+  })
+  await pasteText(page, 'https://images.example/broken.jpg')
+  await expect(page.getByText('Cannot fetch this picture.')).toBeVisible()
+  await button(page, /^New chat/)
+    .first()
+    .click()
+  await expect(page.getByText('Cannot fetch this picture.')).toHaveCount(0)
+  await expect(button(page, 'Send message')).toBeEnabled()
+  const text = 'Summarize https://example.org/article'
+  await pasteText(page, text)
+  await button(page, 'Keep link as text').click()
+  await button(page, 'Send message').click()
+  await expect(page.getByText('A circle.')).toBeVisible()
+  expect(requests[0].messages[0]).toEqual({ role: 'user', content: text })
+  expect(loads).toBe(1)
+})
