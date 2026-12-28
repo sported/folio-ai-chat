@@ -4,6 +4,7 @@ import { Readable } from 'node:stream'
 import dns from 'node:dns/promises'
 import https from 'node:https'
 import route from '../api/image-url.js'
+import { authorization } from './login.mjs'
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -16,7 +17,7 @@ function importURL(url = sample, headers = {}) {
   return route.fetch(
     new Request('https://folio.example/api/image-url', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
+      headers: { authorization, 'content-type': 'application/json', ...headers },
       body: JSON.stringify({ url }),
     }),
   )
@@ -52,7 +53,8 @@ test('only accepts public HTTPS image requests via same-origin POST', async (t) 
   }
   assert.equal((await importURL(sample, { 'sec-fetch-site': 'cross-site' })).status, 403)
   assert.equal((await importURL(sample, { 'content-type': 'text/plain' })).status, 415)
-  assert.equal((await route.fetch(new Request('https://folio.example/api/image-url'))).status, 405)
+  const get = new Request('https://folio.example/api/image-url', { headers: { authorization } })
+  assert.equal((await route.fetch(get)).status, 405)
   assert.equal(lookup.mock.callCount(), 0)
   assert.equal(request.mock.callCount(), 0)
 })
@@ -82,7 +84,6 @@ test('uses checked addresses per redirect and leaves out request credentials', a
   const response = await importURL(sample, {
     cookie: 'mock',
     'x-provider-key': 'mock',
-    authorization: 'mock',
   })
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('content-type'), 'image/png')
@@ -98,6 +99,7 @@ test('uses checked addresses per redirect and leaves out request credentials', a
       assert.equal(family, expected.family)
     })
     assert.equal(options.agent, false)
+    assert.ok(!JSON.stringify(options.headers).includes(authorization))
     assert.doesNotMatch(JSON.stringify(options.headers), /mock/)
   }
 })

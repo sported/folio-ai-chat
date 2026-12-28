@@ -30,7 +30,7 @@ export async function downloadImage(link: ImageLink, signal: AbortSignal) {
   url.hash = ''
   const res = await fetch('/api/image-url', {
     method: 'POST',
-    credentials: 'omit',
+    credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
     signal,

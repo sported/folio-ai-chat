@@ -13,6 +13,7 @@
     "@fontsource-variable/dm-sans": "^6.0.0",
     "@fontsource-variable/newsreader": "^6.0.1",
     "@lobehub/icons-static-svg": "^1.107.0",
+    "@vercel/functions": "4.0.8",
     "idb": "^8.0.4",
     "image-size": "2.4.0",
     "ipaddr.js": "2.5.0",

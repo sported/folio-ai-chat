@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import route from '../api/generate.js'
+import { authorization } from './login.mjs'
 
 const fakeKey = 'test-key-not-a-credential'
 const prompt = {
@@ -13,7 +14,12 @@ function ask(opts = {}, headers = {}) {
   return route.fetch(
     new Request('https://test.invalid/api/generate', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-provider-key': fakeKey, ...headers },
+      headers: {
+        authorization,
+        'content-type': 'application/json',
+        'x-provider-key': fakeKey,
+        ...headers,
+      },
       body: JSON.stringify({ ...prompt, ...opts }),
     }),
   )
@@ -23,7 +29,8 @@ test('method, origin, credentials, model, provider and messages are checked', as
   const mock = t.mock.method(globalThis, 'fetch', () => {
     throw Error()
   })
-  assert.equal((await route.fetch(new Request('https://test.invalid/'))).status, 405)
+  const get = new Request('https://test.invalid/', { headers: { authorization } })
+  assert.equal((await route.fetch(get)).status, 405)
   assert.equal((await ask({}, { 'x-provider-key': '' })).status, 401)
   assert.equal((await ask({}, { 'sec-fetch-site': 'cross-site' })).status, 403)
   for (const opts of [
@@ -101,6 +108,7 @@ for (const [provider, domain] of Object.entries({
     assert.equal(res.status, 200)
     assert.equal(new URL(upstream.url).hostname, domain)
     assert.equal(upstream.init.redirect, 'error')
+    assert.ok(!JSON.stringify(upstream.init).includes(authorization))
     assert.ok(!upstream.init.body.includes(fakeKey))
     assert.ok(Object.values(upstream.init.headers).some((v) => v.includes(fakeKey)))
     assert.deepEqual(

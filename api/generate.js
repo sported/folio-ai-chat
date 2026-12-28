@@ -1,4 +1,6 @@
-// This function has no credentials or database of its own. Never log request bodies,
+import { requireLogin } from '../server/auth.js'
+
+// This function has no provider keys of its own. Never log request bodies,
 // headers, or upstream errors. Some providers repeat part of a rejected key in errors.
 const hosts = {
   openai: 'https://api.openai.com/v1',
@@ -280,6 +282,8 @@ async function imageResponse(response) {
 
 export default {
   async fetch(request) {
+    const denied = requireLogin(request.headers.get('authorization'))
+    if (denied) return denied
     if (request.method !== 'POST') return reply('Use POST.', 405)
     const { headers } = request
     if (headers.get('sec-fetch-site') === 'cross-site') return reply('Cross-site request denied.', 403)

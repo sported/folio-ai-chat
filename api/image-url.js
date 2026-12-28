@@ -3,6 +3,7 @@ import https from 'node:https'
 import { isIP } from 'node:net'
 import { imageSize } from 'image-size'
 import ipaddr from 'ipaddr.js'
+import { requireLogin } from '../server/auth.js'
 
 const maxBytes = 25_000_000
 const mimeTypes = new Map([
@@ -124,6 +125,8 @@ async function download(url, signal) {
 
 export default {
   async fetch(request) {
+    const denied = requireLogin(request.headers.get('authorization'))
+    if (denied) return denied
     if (request.method !== 'POST') return error('Use POST.', 405)
     const headers = request.headers
     const site = headers.get('sec-fetch-site')

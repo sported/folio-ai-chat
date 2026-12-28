@@ -1,17 +1,36 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type ViteDevServer, type PreviewServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import { Readable } from 'node:stream'
 // @ts-expect-error Shared JavaScript entry point for local and Vercel runtimes.
 import generate from './api/generate.js'
 // @ts-expect-error Same web handler as production.
 import imageUrl from './api/image-url.js'
+// @ts-expect-error Shared JavaScript guard for local and Vercel runtimes.
+import { requireLogin } from './server/auth.js'
+
+function protect(server: ViteDevServer | PreviewServer) {
+  const { mode, envDir } = server.config
+  const env = loadEnv(mode, envDir, 'FOLIO_PASSWORD')
+  if (env.FOLIO_PASSWORD) process.env.FOLIO_PASSWORD = env.FOLIO_PASSWORD
+  if (!process.env.FOLIO_PASSWORD?.trim()) {
+    throw new Error('Set FOLIO_PASSWORD in .env.local or the environment to run Folio.')
+  }
+  server.middlewares.use(async (req, res, next) => {
+    const denied: Response | null = requireLogin(req.headers.authorization)
+    if (!denied) return next()
+    res.writeHead(denied.status, Object.fromEntries(denied.headers))
+    res.end(await denied.text())
+  })
+}
 
 export default defineConfig({
   plugins: [
     react(),
     {
       name: 'local-api',
+      configurePreviewServer: protect,
       configureServer(server) {
+        protect(server)
         for (const [path, handler] of Object.entries({
           '/api/generate': generate,
           '/api/image-url': imageUrl,
