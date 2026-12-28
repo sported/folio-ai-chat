@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import generate from '../api/generate.js'
 import imageUrl from '../api/image-url.js'
+import workspace from '../api/workspace.js'
 import proxy from '../proxy.js'
 import { authorization } from './login.mjs'
 
@@ -12,6 +13,8 @@ const cases = [
   ['/api/image-url', proxy],
   ['/api/generate', generate.fetch],
   ['/api/image-url', imageUrl.fetch],
+  ['/api/workspace', proxy],
+  ['/api/workspace', workspace.fetch],
 ]
 
 function request(path, auth) {

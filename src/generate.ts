@@ -45,7 +45,7 @@ export async function context(messages: Message[], model: Model) {
 export async function generate(
   model: Model,
   messages: Message[],
-  key: string,
+  key: string | undefined,
   signal: AbortSignal,
   onText: (text: string) => void,
   allowImageTool = true,
@@ -55,7 +55,7 @@ export async function generate(
     cache: 'no-store',
     redirect: 'error',
     signal,
-    headers: { 'Content-Type': 'application/json', 'x-provider-key': key },
+    headers: { 'Content-Type': 'application/json', ...(key ? { 'x-provider-key': key } : {}) },
     body: JSON.stringify({
       provider: model.provider,
       model: model.id,

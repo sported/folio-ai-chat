@@ -5,13 +5,16 @@ import { Readable } from 'node:stream'
 import generate from './api/generate.js'
 // @ts-expect-error Same web handler as production.
 import imageUrl from './api/image-url.js'
+// @ts-expect-error Same web handler as production.
+import workspace from './api/workspace.js'
 // @ts-expect-error Shared JavaScript guard for local and Vercel runtimes.
 import { requireLogin } from './server/auth.js'
 
 function protect(server: ViteDevServer | PreviewServer) {
   const { mode, envDir } = server.config
-  const env = loadEnv(mode, envDir, 'FOLIO_PASSWORD')
-  if (env.FOLIO_PASSWORD) process.env.FOLIO_PASSWORD = env.FOLIO_PASSWORD
+  const names = ['FOLIO_PASSWORD', 'OPENAI', 'XAI', 'CLAUDE', 'GEMINI', 'MISTRAL', 'DEEPSEEK']
+  const env = loadEnv(mode, envDir, names)
+  for (const name of names) if (env[name]) process.env[name] = env[name]
   if (!process.env.FOLIO_PASSWORD?.trim()) {
     throw new Error('Set FOLIO_PASSWORD in .env.local or the environment to run Folio.')
   }
@@ -32,6 +35,7 @@ export default defineConfig({
       configureServer(server) {
         protect(server)
         for (const [path, handler] of Object.entries({
+          '/api/workspace': workspace,
           '/api/generate': generate,
           '/api/image-url': imageUrl,
         })) {
@@ -46,7 +50,9 @@ export default defineConfig({
                 signal: stop.signal,
               }
               if (req.method === 'POST') init.body = Readable.toWeb(req) as ReadableStream
-              const r: Response = await handler.fetch(new Request('http://localhost' + path, init))
+              const r: Response = await handler.fetch(
+                new Request('http://localhost' + req.originalUrl, init),
+              )
               res.writeHead(r.status, Object.fromEntries(r.headers))
               if (r.body)
                 Readable.fromWeb(r.body as import('node:stream/web').ReadableStream)

@@ -104,7 +104,9 @@ export function KeyManager({
   }
   return (
     <Dialog title="API keys" close={close}>
-      <p className="muted">Add your own provider keys. Usage is billed directly by each provider.</p>
+      <p className="muted">
+        Use a Vercel key or add a key for this browser. Providers bill usage directly.
+      </p>
       <div className="key-list">
         {providerIds.map((id) => (
           <div className={'key-row ' + (selected === id ? 'active' : '')} key={id}>
@@ -119,7 +121,7 @@ export function KeyManager({
               <span className="spacer" />
               {keys[id] ? (
                 <span className="hint">
-                  <Check size={14} /> ••••{keys[id]}
+                  <Check size={14} /> {keys[id] === true ? 'Vercel' : '••••' + keys[id]}
                 </span>
               ) : (
                 <span className="muted">Add key</span>
@@ -142,7 +144,13 @@ export function KeyManager({
                     spellCheck={false}
                     maxLength={2048}
                     aria-label={providers[id].name + ' API key'}
-                    placeholder={keys[id] ? 'Paste replacement key' : 'Paste API key'}
+                    placeholder={
+                      keys[id] === true
+                        ? 'Optional browser override'
+                        : keys[id]
+                          ? 'Paste replacement key'
+                          : 'Paste API key'
+                    }
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
                   />
@@ -161,7 +169,7 @@ export function KeyManager({
                     Get API key <ArrowUpRight size={14} />
                   </a>
                   <span className="spacer" />
-                  {keys[id] && (
+                  {typeof keys[id] === 'string' && (
                     <button
                       type="button"
                       disabled={busy}
@@ -184,8 +192,8 @@ export function KeyManager({
       <div className="note">
         <LockKeyhole size={16} />
         <span>
-          Keys are encrypted in this browser. Anyone using this browser profile can use them. Requests
-          pass through Folio’s server to the selected provider. Folio doesn’t store keys on the server.
+          Vercel keys stay on the server and can be used by anyone signed in. Keys entered here are
+          encrypted in this browser and take priority. Neither type is saved with your chats.
         </span>
       </div>
     </Dialog>
@@ -229,7 +237,11 @@ export function Models({
                 <Logo id={id} />
                 <strong>{providers[id].name}</strong>
                 <span className="spacer" />
-                {keys[id] ? <span className="hint">Key saved</span> : <span>Key needed</span>}
+                {keys[id] ? (
+                  <span className="hint">{keys[id] === true ? 'Vercel' : 'Key saved'}</span>
+                ) : (
+                  <span>Key needed</span>
+                )}
               </div>
               {Object.entries(providers[id][current.mode]).map(([model, name]) => (
                 <button key={model} className="row" onClick={() => choose(id, model)}>

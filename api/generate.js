@@ -1,7 +1,8 @@
 import { requireLogin } from '../server/auth.js'
+import { imageType } from '../server/image-type.js'
+import { providerKey } from '../server/providers.js'
 
-// This function has no provider keys of its own. Never log request bodies,
-// headers, or upstream errors. Some providers repeat part of a rejected key in errors.
+// Never log request bodies, headers or upstream errors. Providers may echo keys.
 const hosts = {
   openai: 'https://api.openai.com/v1',
   claude: 'https://api.anthropic.com/v1',
@@ -35,12 +36,6 @@ function parseImage(uri) {
   const bytes = Buffer.from(data, 'base64')
   if (imageType(bytes) !== mime || bytes.length > 460000) return
   return { mime, data, uri, bytes }
-}
-function imageType(bytes) {
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg'
-  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png'
-  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
-    return 'image/webp'
 }
 
 // A chat model can prepare a contextual prompt. The client offers the proposed
@@ -290,8 +285,6 @@ export default {
     if (headers.get('content-type')?.split(';')[0] !== 'application/json')
       return reply('Expected JSON.', 415)
     if (Number(headers.get('content-length')) > 4200000) return reply('Request too large.', 413)
-    const key = headers.get('x-provider-key')
-    if (!key || !/^[!-~]{5,2048}$/.test(key)) return reply('Enter a valid API key.', 401)
     const data = await request.json().catch(() => null)
     const { provider, model, mode, messages } = data ?? {}
     if (
@@ -303,6 +296,8 @@ export default {
       (mode === 'image' && !['openai', 'grok', 'gemini'].includes(provider))
     )
       return reply('Invalid model or provider.')
+    const key = headers.get('x-provider-key') ?? providerKey(provider)
+    if (!key || !/^[!-~]{5,2048}$/.test(key)) return reply('Enter a valid API key.', 401)
     if (
       !Array.isArray(messages) ||
       messages.length < 1 ||

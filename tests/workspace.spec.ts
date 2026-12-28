@@ -1,0 +1,143 @@
+import { test, expect, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+// @ts-expect-error Test-only implementation of the private Blob operations.
+import { memoryWorkspace } from './blob-memory.mjs'
+
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+
+function privateWorkspace() {
+  const { handler, files } = memoryWorkspace()
+  const password = (process.env.FOLIO_PASSWORD ??= randomUUID())
+  const authorization = 'Basic ' + Buffer.from('folio:' + password).toString('base64')
+  async function connect(page: Page) {
+    await page.route('**/api/workspace**', async (route) => {
+      const req = route.request()
+      const res: Response = await handler(
+        new Request(req.url(), {
+          method: req.method(),
+          headers: { authorization, 'content-type': req.headers()['content-type'] ?? '' },
+          body: req.postData(),
+        }),
+      )
+      if (req.method() === 'GET' && !req.url().includes('?')) {
+        await route.fulfill({ json: { ...(await res.json()), providers: ['grok'] } })
+      } else {
+        await route.fulfill({
+          status: res.status,
+          headers: Object.fromEntries(res.headers),
+          body: Buffer.from(await res.arrayBuffer()),
+        })
+      }
+    })
+    await page.route('**/api/generate', async (route) => {
+      expect(route.request().headers()['x-provider-key']).toBeUndefined()
+      const request = route.request().postDataJSON()
+      if (request.mode === 'image') await route.fulfill({ body: png, contentType: 'image/png' })
+      else {
+        expect(request.messages[0].images[0]).toMatch(/^data:image\/png;base64,/)
+        await route.fulfill({
+          body: '{"text":"I see a dot."}\n{"done":true}\n',
+          contentType: 'application/x-ndjson',
+        })
+      }
+    })
+  }
+  return { connect, files }
+}
+
+test('a new browser can read private chats, reuse an attachment, download and delete an image', async ({
+  browser,
+  page,
+}) => {
+  const { connect, files } = privateWorkspace()
+  await connect(page)
+  await page.goto('/')
+  await expect(page.getByText('Private cloud')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Choose model, Grok 4.3/ })).toBeVisible()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'sample.png', mimeType: 'image/png', buffer: png })
+  await expect(page.locator('.thumbnail')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Message' }).fill('What is here?')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  await expect(page.getByRole('button', { name: 'Edit What is here?' })).toBeAttached()
+  const other = await browser.newPage()
+  try {
+    await connect(other)
+    await other.goto('/')
+    await other.getByRole('button', { name: 'What is here?', exact: true }).click()
+    await expect(other.getByText('I see a dot.')).toBeVisible()
+    await expect(other.locator('.thumbnail img')).toHaveJSProperty('naturalWidth', 1)
+    const input = other.getByRole('textbox', { name: 'Message' })
+    await input.fill('What color?')
+    await input.press('Enter')
+    await expect(other.getByText('I see a dot.')).toHaveCount(2)
+    await expect(other.getByRole('button', { name: 'Send message' })).toBeEnabled()
+    await input.fill('Draw a flower')
+    await input.press('Enter')
+    await expect(other.getByAltText('Draw a flower')).toBeVisible()
+    await page.reload()
+    await page.getByRole('button', { name: 'Image library' }).click()
+    await page.getByAltText('Draw a flower').click()
+    const downloaded = page.waitForEvent('download')
+    await page.getByText('Download', { exact: true }).click()
+    expect((await downloaded).suggestedFilename()).toMatch(/\.png$/)
+    await page.getByRole('button', { name: 'Delete image' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(page.getByText('No images yet')).toBeVisible()
+    expect(files.size).toBe(2)
+  } finally {
+    await other.close()
+  }
+})
+
+test('import is opt-in, preserves local originals, and skips credentials', async ({ page }) => {
+  const { connect, files } = privateWorkspace()
+  await connect(page)
+  await page.goto('/')
+  await expect(page.getByText('Private cloud')).toBeVisible()
+  await page.evaluate(async (png) => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open('folio')
+      request.onsuccess = () => resolve(request.result)
+    })
+    const tx = db.transaction(['chats', 'art'], 'readwrite')
+    const id = crypto.randomUUID()
+    const model = { id: 'grok-4.3', provider: 'grok', mode: 'chat' }
+    const blob = new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' })
+    tx.objectStore('chats').put({
+      id,
+      title: 'Existing conversation',
+      model,
+      messages: [{ model, role: 'user', content: 'Hello', pictures: [{ name: 'sample.png', blob }] }],
+      updated: 1,
+    })
+    tx.objectStore('art').put({
+      id: crypto.randomUUID(),
+      chatId: id,
+      model,
+      blob,
+      prompt: 'Original image',
+      created: 1,
+    })
+    await new Promise((resolve) => {
+      tx.oncomplete = resolve
+    })
+    db.close()
+  }, png.toString('base64'))
+  await page.reload()
+  await page.getByRole('button', { name: 'Later' }).click()
+  expect(files.size).toBe(0)
+  await page.getByRole('button', { name: 'Workspace settings' }).click()
+  await page.getByRole('button', { name: 'Import browser history' }).click()
+  await page.getByRole('button', { name: 'Import history' }).click()
+  await expect(page.getByRole('button', { name: 'Existing conversation', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Image library' }).click()
+  await expect(page.getByAltText('Original image')).toHaveJSProperty('naturalWidth', 1)
+  expect(files.size).toBe(3)
+})

@@ -17,6 +17,10 @@ const png = Buffer.from(
 )
 
 test.beforeEach(async ({ page }) => {
+  // Existing browser-only workflows use an isolated database, even against a deployed app.
+  await page.route('**/api/workspace**', (route) =>
+    route.fulfill({ json: { cloud: false, providers: [] } }),
+  )
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'How can I help you?' })).toBeVisible()
 })

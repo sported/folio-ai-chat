@@ -4,7 +4,7 @@ test('the site and APIs reject signed-out requests even after a successful page 
   page,
 }) => {
   await page.goto('/')
-  const paths = ['/', '/index.html', '/folio.svg', '/api/generate', '/api/image-url']
+  const paths = ['/', '/index.html', '/folio.svg', '/api/generate', '/api/image-url', '/api/workspace']
   for (const path of paths) {
     // Bypass the browser's automatic reuse of the login on same-origin requests.
     const result = await page.evaluate(async (path) => {

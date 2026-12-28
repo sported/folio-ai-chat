@@ -1655,3 +1655,30 @@ details {
 .url-form [role='alert'] {
   margin: 0;
 }
+.loading-workspace {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+  height: 100dvh;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.sync-issue {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  margin: 0;
+  background: var(--tint);
+  color: var(--link);
+}
+.sync-issue button {
+  white-space: nowrap;
+  text-decoration: underline;
+  font-weight: 600;
+}

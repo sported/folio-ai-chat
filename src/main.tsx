@@ -32,6 +32,8 @@ import {
   getSetting,
   setSetting,
   loadWorkspace,
+  StorageError,
+  importHistory,
   saveChat,
   readKey,
   removeChat,
@@ -50,13 +52,17 @@ import { Lightbox, Library } from './library'
 import { Transcript } from './transcript'
 import './style.css'
 
-type Modal = 'imageModels' | 'keys' | 'models' | 'search' | 'settings' | 'view' | 'edit' | 'delete'
-type Job = { id: string; abort: AbortController }
+type Modal =
+  'import' | 'imageModels' | 'keys' | 'models' | 'search' | 'settings' | 'view' | 'edit' | 'delete'
+type Job = { id: string; abort: AbortController; saving?: boolean }
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const modifier = isMac ? '⌘' : 'Ctrl'
 const mobile = () => window.matchMedia('(max-width: 780px)').matches
-const storageError =
-  'Could not save to this browser. Check available space and site storage permissions.'
+function storageError(error: unknown) {
+  if (error instanceof StorageError) return error.message
+  if (error instanceof DOMException) return 'Check available space and browser storage permissions.'
+  return 'Could not reach your workspace. Check your connection and try again.'
+}
 const byDate = (a: Chat, b: Chat) => b.updated - a.updated
 
 function App() {
@@ -64,6 +70,12 @@ function App() {
   const [images, setImages] = useState<Artwork[]>([])
   const [keys, setKeys] = useState<Keys>({})
   const [ready, setReady] = useState(false)
+  const [cloud, setCloud] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [localCount, setLocalCount] = useState(0)
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState('')
+  const [unsaved, setUnsaved] = useState<{ chat: Chat; image?: Artwork; reason: string }[]>([])
   const [dark, setDark] = useState(() => getSetting('dark', false))
   const [collapsed, setCollapsed] = useState(() => getSetting('collapsed', false))
   const [drawer, setDrawer] = useState(false)
@@ -94,7 +106,10 @@ function App() {
 
   useEffect(() => {
     loadWorkspace()
-      .then(({ chats, images, keys }) => {
+      .then(({ chats, images, keys, cloud, localCount }) => {
+        setCloud(cloud)
+        setLocalCount(localCount)
+        if (localCount && !getSetting('deferImport', false)) setModal('import')
         setChats(chats)
         setImages(images)
         setKeys(keys)
@@ -105,11 +120,23 @@ function App() {
         if (last) {
           setCurrent(last.id)
           setModel(last.model)
+        } else if (!keys[model.provider]) {
+          const available = providerIds.find((p) => keys[p])
+          if (available) setModel(firstModel('chat', available))
         }
         setReady(true)
       })
-      .catch(() => notify(storageError))
+      .catch((err) => setLoadError(storageError(err)))
   }, [])
+  useEffect(() => {
+    if (!jobs.length && !unsaved.length && !importing) return
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [jobs.length, unsaved.length, importing])
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
     setSetting('dark', dark)
@@ -206,6 +233,8 @@ function App() {
 
   async function send(retry = false, proposal?: Message) {
     if (job || !ready) return
+    if (unsaved.some((item) => item.chat.id === current))
+      return notify('Save this conversation before continuing.')
     const original = retry ? active?.messages.at(-2) : undefined
     if (!retry && !proposal && direct && !autoImage) {
       setModal('imageModels')
@@ -260,8 +289,9 @@ function App() {
     let art: Artwork | undefined
     const withReply = (): Chat => ({ ...chat, messages: [...chat.messages, { ...answer }] })
     try {
-      const key = await readKey(target.provider)
-      if (!key) throw new Error('Add the API key again in API keys.')
+      const serverKey = keys[target.provider] === true
+      const key = serverKey ? undefined : await readKey(target.provider)
+      if (!serverKey && !key) throw new Error('Add the API key again in API keys.')
       // Leave a retryable state if the browser closes before the provider responds.
       await saveChat({
         ...chat,
@@ -292,13 +322,12 @@ function App() {
           blob,
         }
         answer.imageId = art.id
-        setImages((old) => [art!, ...old])
       }
     } catch (error) {
       answer.error = abort.signal.aborted
         ? 'Generation stopped.'
         : error instanceof DOMException
-          ? storageError
+          ? storageError(error)
           : error instanceof TypeError
             ? 'Network error. Check your connection and try again.'
             : error instanceof Error
@@ -306,16 +335,27 @@ function App() {
               : 'Could not generate a reply.'
     } finally {
       const result = withReply()
-      merge(result)
+      setJobs((old) => old.map((j) => (j.id === chat.id ? { ...j, saving: true } : j)))
       try {
         await saveChat(result, art)
-      } catch {
-        notify(storageError + ' This result is only available until you reload.')
+      } catch (error) {
+        setUnsaved((old) => [...old, { chat: result, image: art, reason: storageError(error) }])
       }
+      if (art) setImages((old) => [art!, ...old])
+      merge(result)
       setJobs((old) => old.filter((j) => j.id !== chat.id))
     }
   }
 
+  async function retrySave() {
+    const item = unsaved[0]
+    try {
+      await saveChat(item.chat, item.image)
+      setUnsaved((old) => old.filter((entry) => entry !== item))
+    } catch (error) {
+      notify(storageError(error))
+    }
+  }
   async function editChat(deleting: boolean) {
     if (!editing) return
     try {
@@ -328,11 +368,23 @@ function App() {
         await saveChat(changed)
         merge(changed)
       }
-    } catch {
-      notify(storageError)
+    } catch (error) {
+      notify(storageError(error))
     }
     close()
   }
+  if (!ready)
+    return (
+      <div className="loading-workspace" role="status">
+        <img src="/folio.svg" alt="" width="32" height="32" />
+        {loadError || 'Opening your workspace…'}
+        {loadError && (
+          <button className="primary" onClick={() => location.reload()}>
+            Try again
+          </button>
+        )}
+      </div>
+    )
   const sideClass = 'sidebar' + (collapsed ? ' collapsed' : '') + (drawer ? ' drawer' : '')
   return (
     <div className="app">
@@ -401,18 +453,19 @@ function App() {
                     <MessageSquare size={15} />
                     <span>{c.title}</span>
                   </button>
-                  {!jobs.some((j) => j.id === c.id) && (
-                    <button
-                      className="icon"
-                      aria-label={'Edit ' + c.title}
-                      onClick={() => {
-                        setEditing(c)
-                        setModal('edit')
-                      }}
-                    >
-                      <MoreHorizontal />
-                    </button>
-                  )}
+                  {!jobs.some((j) => j.id === c.id) &&
+                    !unsaved.some((item) => item.chat.id === c.id) && (
+                      <button
+                        className="icon"
+                        aria-label={'Edit ' + c.title}
+                        onClick={() => {
+                          setEditing(c)
+                          setModal('edit')
+                        }}
+                      >
+                        <MoreHorizontal />
+                      </button>
+                    )}
                 </div>
               ))}
             </div>
@@ -429,7 +482,7 @@ function App() {
           <span className="avatar" />
           <span>
             <strong>Personal</strong>
-            <small>Local workspace</small>
+            <small>{cloud ? 'Private cloud' : 'Local workspace'}</small>
           </span>
           <span className="spacer" />
           <Settings />
@@ -517,7 +570,19 @@ function App() {
             </div>
           </div>
         )}
-        {!library && <footer>Folio can make mistakes. Check important information.</footer>}
+        {unsaved.length > 0 && (
+          <div role="alert" className="sync-issue">
+            <span>Unsaved chat · {unsaved[0].reason}</span>
+            <button onClick={retrySave}>Retry save</button>
+          </div>
+        )}
+        {!library && (
+          <footer>
+            {job?.saving && cloud
+              ? 'Saving to private storage…'
+              : 'Folio can make mistakes. Check important information.'}
+          </footer>
+        )}
       </main>
       {modal === 'keys' && (
         <KeyManager
@@ -531,7 +596,13 @@ function App() {
               setModel(chosen)
               setSetting(model.mode, chosen)
             }
-            notify(next[p] ? 'API key saved in this browser.' : 'API key removed.')
+            notify(
+              next[p] === true
+                ? 'Using the Vercel key.'
+                : next[p]
+                  ? 'API key saved in this browser.'
+                  : 'API key removed.',
+            )
           }}
         />
       )}
@@ -545,6 +616,54 @@ function App() {
         />
       )}
       {modal === 'search' && <SearchChats chats={chats} open={open} close={close} />}
+      {modal === 'import' && (
+        <Dialog
+          title="Import browser history"
+          close={() => {
+            if (!importing) close()
+          }}
+        >
+          <p className="muted">
+            Copy the chats, attachments and images from this browser to your private Folio workspace?
+            Anyone with the site login can see them. Browser copies stay here and API keys are excluded.
+          </p>
+          {importError && <p role="alert">{importError}</p>}
+          <div className="row actions">
+            <button
+              disabled={importing}
+              onClick={() => {
+                setSetting('deferImport', true)
+                close()
+              }}
+            >
+              Later
+            </button>
+            <span className="spacer" />
+            <button
+              className="primary"
+              disabled={importing}
+              onClick={async () => {
+                setImporting(true)
+                try {
+                  await importHistory()
+                  const state = await loadWorkspace()
+                  setChats(state.chats)
+                  setImages(state.images)
+                  setLocalCount(0)
+                  close()
+                  notify('Browser history imported.')
+                } catch (error) {
+                  setImportError(storageError(error))
+                } finally {
+                  setImporting(false)
+                }
+              }}
+            >
+              {importing ? 'Importing…' : 'Import history'}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {modal === 'settings' && (
         <Dialog title="Workspace settings" close={close}>
           <div className="settings">
@@ -560,11 +679,31 @@ function App() {
               <span className="spacer" />
               {Object.keys(keys).length} saved
             </button>
+            {!!localCount && (
+              <button
+                className="row"
+                disabled={!!jobs.length || !!unsaved.length}
+                onClick={() => setModal('import')}
+              >
+                <MessageSquare />
+                Import browser history
+              </button>
+            )}
             <div className="note">
               <LockKeyhole />
               <span>
-                Your {chats.length} chats and {images.length} images are stored only in this browser.
-                Clearing site data removes them and all saved keys. Download images you want to keep.
+                {cloud ? (
+                  <>
+                    {chats.length} chats and {images.length} generated images saved in private Vercel
+                    Blob storage. Anyone with the Folio login can access this workspace. Refresh to see
+                    changes from other devices.
+                  </>
+                ) : (
+                  <>
+                    Your chats and images are stored only in this browser. Clearing site data removes
+                    them.
+                  </>
+                )}
               </span>
             </div>
             <p className="muted">
@@ -626,8 +765,9 @@ function App() {
               await removeImage(selectedImage.id)
               setImages((old) => old.filter((i) => i.id !== selectedImage.id))
               close()
-            } catch {
-              notify(storageError)
+            } catch (error) {
+              close()
+              notify(storageError(error))
             }
           }}
         />

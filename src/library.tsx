@@ -2,16 +2,18 @@ import { useEffect, useState } from 'react'
 import { ArrowUpRight, Download, ImagePlus, Images, Trash2, Search } from 'lucide-react'
 import { type Artwork } from './storage'
 import { label } from './providers'
+import { mediaURL, type Media } from './images'
 import { Dialog, Logo } from './dialogs'
 
-export function useBlob(blob: Blob) {
+export function useBlob(blob: Media) {
   const [src, setSrc] = useState('')
   useEffect(() => {
+    if (!(blob instanceof Blob)) return
     const url = URL.createObjectURL(blob)
     setSrc(url)
     return () => URL.revokeObjectURL(url)
   }, [blob])
-  return src
+  return blob instanceof Blob ? src : mediaURL(blob)
 }
 export function Picture({ image, view }: { image: Artwork; view: (image: Artwork) => void }) {
   const src = useBlob(image.blob)

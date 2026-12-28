@@ -1,4 +1,6 @@
-import type { PictureInput } from './images'
+import type { PictureInput, Media } from './images'
+import * as remote from './cloud'
+export { StorageError } from './cloud'
 import { openDB, type DBSchema } from 'idb'
 import type { Provider, Model } from './providers'
 
@@ -19,9 +21,11 @@ export type Artwork = {
   created: number
   model: Model
   prompt: string
-  blob: Blob
+  blob: Media
 }
-export type Keys = Partial<Record<Provider, string>>
+export type Keys = Partial<Record<Provider, string | true>>
+let cloud = false
+let serverProviders: Provider[] = []
 
 interface Database extends DBSchema {
   chats: { key: string; value: Chat }
@@ -89,19 +93,37 @@ export async function readKey(provider: Provider) {
 export async function listKeys(): Promise<Keys> {
   const tx = (await database()).transaction('credentials')
   const keys: Keys = {}
+  for (const id of serverProviders) keys[id] = true
   for (let c = await tx.store.openCursor(); c; c = await c.continue()) keys[c.key] = c.value.hint
   return keys
 }
 export async function loadWorkspace() {
+  const state = await remote.readWorkspace()
+  cloud = state.cloud
+  serverProviders = state.providers
   const db = await database()
-  const [chats, images, keys] = await Promise.all([db.getAll('chats'), db.getAll('art'), listKeys()])
+  const keys = await listKeys()
+  const chats = cloud ? state.chats : await db.getAll('chats')
+  const images = cloud ? state.images : await db.getAll('art')
+  const localCount =
+    cloud && !getSetting('imported', false) ? (await db.count('chats')) + (await db.count('art')) : 0
   return {
+    cloud,
+    localCount,
     chats: chats.sort((a, b) => b.updated - a.updated),
     images: images.sort((a, b) => b.created - a.created),
     keys,
   }
 }
+
+export async function importHistory() {
+  if (!cloud) return
+  const db = await database()
+  await remote.importLocal(await db.getAll('chats'), await db.getAll('art'))
+  setSetting('imported', true)
+}
 export async function saveChat(chat: Chat, image?: Artwork) {
+  if (cloud) return remote.saveChat(chat, image)
   const db = await database()
   const tx = db.transaction(['chats', 'art'], 'readwrite')
   await Promise.all([
@@ -111,9 +133,11 @@ export async function saveChat(chat: Chat, image?: Artwork) {
   ])
 }
 export async function removeChat(id: string) {
+  if (cloud) return remote.removeChat(id)
   await (await database()).delete('chats', id)
 }
 export async function removeImage(id: string) {
+  if (cloud) return remote.removeImage(id)
   await (await database()).delete('art', id)
 }
 export function getSetting<T>(key: string, init: T): T {

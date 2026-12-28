@@ -2,9 +2,22 @@ import { firstModel, type Model, supports } from './providers'
 
 export const maxPictures = 4
 const maxBytes = 460_000 // Four base64 inputs plus text fit under Vercel's request limit.
-export type PictureInput = { name: string; blob: Blob }
+export type RemoteMedia = { id: string; type: string }
+export type Media = Blob | RemoteMedia
+export type PictureInput = { name: string; blob: Media }
 
-export function dataURL(blob: Blob) {
+export function mediaURL(media: RemoteMedia) {
+  return '/api/workspace?media=' + encodeURIComponent(media.id)
+}
+
+export async function dataURL(media: Media) {
+  let blob: Blob
+  if (media instanceof Blob) blob = media
+  else {
+    const response = await fetch(mediaURL(media), { cache: 'no-store', redirect: 'error' })
+    if (!response.ok) throw new Error('Could not load the saved image. Refresh and try again.')
+    blob = await response.blob()
+  }
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)
