@@ -93,7 +93,13 @@ const root = process.env.VERCEL_ENV === 'preview' ? 'folio-preview/v1/' : 'folio
 export const indexPath = root + 'workspace.json'
 export const mediaPath = (id) => root + 'media/' + id
 export const partPath = (id) => root + 'temporary/' + id
-export const readOptions = { access: 'private', useCache: false }
+// Use the stored representation. CDN compression can change a JSON response's
+// ETag, which would make a later conditional write fail even with no concurrent edit.
+export const readOptions = {
+  access: 'private',
+  useCache: false,
+  headers: { 'Accept-Encoding': 'identity' },
+}
 export const writeOptions = { access: 'private', addRandomSuffix: false, allowOverwrite: false }
 
 export async function snapshot(storage) {

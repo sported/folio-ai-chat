@@ -8,7 +8,12 @@ export function memoryWorkspace() {
   const storage = {
     BlobPreconditionFailedError,
     async get(path, options) {
-      if (options.access !== 'private' || options.useCache !== false) throw Error('Invalid read')
+      if (
+        options.access !== 'private' ||
+        options.useCache !== false ||
+        options.headers?.['Accept-Encoding'] !== 'identity'
+      )
+        throw Error('Invalid read')
       const entry = files.get(path)
       return entry ? { stream: new Response(entry.data).body, blob: entry } : null
     },
