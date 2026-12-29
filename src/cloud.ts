@@ -1,9 +1,11 @@
 import { dataURL, type RemoteMedia } from './images'
 import type { Chat, Artwork } from './storage'
+import type { Memory } from './memory'
 import type { Provider } from './providers'
 
 type Snapshot = {
   cloud: boolean
+  memory?: Memory
   chats: (Chat & { revision: string })[]
   images: Artwork[]
   providers: Provider[]
@@ -65,14 +67,26 @@ async function write(action: Record<string, unknown>) {
     }
     body = json({ parts })
   }
-  const result = await request<{ revision: string }>(body)
+  const result = await request<{ revision: string; memory?: Memory }>(body)
   for (const [blob, ref] of fresh) saved.set(blob, ref)
-  return result.revision
+  return result
 }
 
-export async function saveChat(chat: Chat, image?: Artwork) {
-  const revision = await write({ action: 'save', chat, image, revision: revisions.get(chat.id) })
+export async function saveChat(chat: Chat, image?: Artwork, includeMemory = false) {
+  const { revision, memory } = await write({
+    action: 'save',
+    chat,
+    image,
+    revision: revisions.get(chat.id),
+    includeMemory,
+  })
   revisions.set(chat.id, revision)
+  return memory
+}
+
+export async function saveMemory(memory: Memory): Promise<Memory> {
+  const { revision } = await write({ action: 'saveMemory', ...memory })
+  return { ...memory, revision }
 }
 export async function removeChat(id: string) {
   await write({ action: 'deleteChat', id, revision: revisions.get(id) })

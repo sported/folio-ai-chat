@@ -42,6 +42,15 @@ Set any provider keys you want to use across devices as sensitive production env
 | DeepSeek | Chat Completions | — |
 | Mistral | Chat Completions | — |
 
+## Personal memory
+
+Open **Memory** in the sidebar, type a short fact or preference and select **Save memory**. You can also type `/remember I use metric units` or “Remember that I speak Spanish” in chat. Review and save the text in the dialog. The command itself stays out of the transcript and makes no AI request. Folio saves only details you explicitly confirm. You can save up to 20 details of 240 characters each.
+
+- With **Use memory in chats** on, the selected provider receives your saved details with each chat request, including in new conversations. This can add to token usage. Direct image requests do not automatically include your profile.
+- Turn memory off to pause it across the workspace. Edit, delete or clear the list in **Memory**. Changes apply when the next chat message is sent. Deleting a chat leaves memory intact. Removing a memory leaves any mentions in existing messages and provider records intact.
+- The deployment uses the existing private Vercel Blob store across devices and Incognito sessions. Anyone with the site login can read and change the details. Keep secrets out of memory. Refresh to see changes from another device in the editor.
+- In local development without Blob, memory lives only in that browser's IndexedDB and is excluded from chat history imports.
+
 ## Working with images
 
 - Paste an image from the clipboard with Ctrl+V or Command+V. You can also drag images into the composer or use **+**. Preview a thumbnail or remove it before sending. Send up to four pictures at once. PNG, JPEG, WebP, GIF and BMP files up to 25 MB each are resized locally to fit the request. Animated images use a single frame.

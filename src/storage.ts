@@ -1,5 +1,6 @@
 import type { PictureInput, Media } from './images'
 import * as remote from './cloud'
+import { emptyMemory, type Memory } from './memory'
 export { StorageError } from './cloud'
 import { openDB, type DBSchema } from 'idb'
 import type { Provider, Model } from './providers'
@@ -116,6 +117,36 @@ export async function listKeys(): Promise<Keys> {
     if (!keys[id] || !getSetting('useBrowserKey.' + id, false)) keys[id] = true
   return keys
 }
+// Keep local-only details out of both the credentials store and the history
+// import. Cloud workspaces never read or write this browser database.
+interface MemoryDatabase extends DBSchema {
+  profile: { key: string; value: Memory }
+}
+let localProfile: ReturnType<typeof openDB<MemoryDatabase>> | undefined
+function memoryDatabase() {
+  return (localProfile ??= openDB<MemoryDatabase>('folio-memory', 1, {
+    upgrade(db) {
+      db.createObjectStore('profile')
+    },
+  }))
+}
+async function localMemory() {
+  return (await (await memoryDatabase()).get('profile', 'memory')) ?? emptyMemory
+}
+export async function saveMemory(memory: Memory): Promise<Memory> {
+  if (cloud) return remote.saveMemory(memory)
+  const tx = (await memoryDatabase()).transaction('profile', 'readwrite')
+  const previous = await tx.store.get('memory')
+  if (previous?.revision !== memory.revision)
+    throw new remote.StorageError(
+      'Memory changed in another tab. Reload Folio to see the latest version.',
+    )
+  const next = { ...memory, revision: crypto.randomUUID() }
+  await tx.store.put(next, 'memory')
+  await tx.done
+  return next
+}
+
 export async function loadWorkspace() {
   const state = await remote.readWorkspace()
   cloud = state.cloud
@@ -128,6 +159,7 @@ export async function loadWorkspace() {
     cloud && !getSetting('imported', false) ? (await db.count('chats')) + (await db.count('art')) : 0
   return {
     cloud,
+    memory: cloud ? (state.memory ?? emptyMemory) : await localMemory(),
     localCount,
     chats: chats.sort((a, b) => b.updated - a.updated),
     images: images.sort((a, b) => b.created - a.created),
@@ -141,8 +173,8 @@ export async function importHistory() {
   await remote.importLocal(await db.getAll('chats'), await db.getAll('art'))
   setSetting('imported', true)
 }
-export async function saveChat(chat: Chat, image?: Artwork) {
-  if (cloud) return remote.saveChat(chat, image)
+export async function saveChat(chat: Chat, image?: Artwork, includeMemory = false) {
+  if (cloud) return remote.saveChat(chat, image, includeMemory)
   const db = await database()
   const tx = db.transaction(['chats', 'art'], 'readwrite')
   await Promise.all([
@@ -150,6 +182,7 @@ export async function saveChat(chat: Chat, image?: Artwork) {
     image && tx.objectStore('art').put(image),
     tx.done,
   ])
+  if (includeMemory) return localMemory()
 }
 export async function removeChat(id: string) {
   if (cloud) return remote.removeChat(id)

@@ -178,3 +178,79 @@ test('private library image used for a follow-up question and an edit after relo
   expect(requests[2].mode).toBe('image')
   expect(requests[2].messages[0].images).toEqual(requests[1].messages.at(-1).images)
 })
+
+test('cloud memory follows the login across browsers and honors remote pause, edit and delete on the next turn', async ({
+  page,
+  browser,
+}) => {
+  const { connect, files } = privateWorkspace()
+  const memory = (p: Page) => p.getByRole('button', { name: 'Memory', exact: true })
+  const close = (p: Page) => p.getByRole('button', { name: 'Close', exact: true })
+  const editor = (p: Page) => p.getByRole('dialog', { name: 'Memory' })
+  const first = 'I am a landscape architect.'
+  const revised = 'I design parks in Vancouver.'
+  await connect(page)
+  await page.goto('/')
+  await memory(page).click()
+  await editor(page).getByLabel('Add a memory').fill(first)
+  await editor(page).getByRole('button', { name: 'Save memory' }).click()
+  await expect(editor(page).getByText(first)).toBeVisible()
+  await close(page).click()
+  const other = await browser.newPage()
+  try {
+    await connect(other)
+    const sent: any[] = []
+    await other.route('**/api/generate', async (route) => {
+      sent.push(route.request().postDataJSON())
+      await route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: '{"text":"Noted."}\n{"done":true}\n',
+      })
+    })
+    await other.goto('/')
+    await memory(other).click()
+    await expect(editor(other).getByText(first)).toBeVisible()
+    await close(other).click()
+    const input = other.getByRole('textbox', { name: 'Message' })
+    const ask = async (question: string) => {
+      await input.fill(question)
+      await input.press('Enter')
+      await expect(other.getByText('Noted.', { exact: true })).toHaveCount(++count)
+      await expect(other.getByRole('button', { name: 'Send message' })).toBeVisible()
+      return sent.at(-1).messages
+    }
+    let count = 0
+    const a = await ask('Suggest a workshop.')
+    expect(a.at(-1).content).toContain(first)
+    expect(a.at(-1).content).toContain('Suggest a workshop.')
+    await expect(other.getByText(first, { exact: false })).toHaveCount(0)
+    await memory(page).click()
+    const dialog = editor(page)
+    await dialog.getByRole('button', { name: 'Edit memory 1' }).click()
+    await dialog.getByLabel('Edit memory', { exact: true }).fill(revised)
+    await dialog.getByRole('button', { name: 'Save changes' }).click()
+    await expect(dialog.getByText(revised)).toBeVisible()
+    const b = await ask('What city?')
+    expect(b.at(-1).content).toContain(revised)
+    expect(JSON.stringify(b)).not.toContain(first)
+    const toggle = dialog.getByRole('switch')
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    const c = await ask('Suggest a book.')
+    expect(JSON.stringify(c)).not.toContain(revised)
+    await expect(other.getByRole('button', { name: 'Memory paused' })).toBeVisible()
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await dialog.getByRole('button', { name: 'Delete memory 1' }).click()
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(dialog.getByText(revised)).toHaveCount(0)
+    const d = await ask('What do you remember?')
+    expect(d.at(-1).content).toBe('What do you remember?')
+    for (const entry of files.values()) {
+      expect(String(entry.data)).not.toContain(first)
+      expect(String(entry.data)).not.toContain(revised)
+    }
+  } finally {
+    await other.close()
+  }
+})

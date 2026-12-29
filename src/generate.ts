@@ -1,9 +1,10 @@
 import { maxPictures, referenceURL } from './images'
 import type { ImageBrief } from './imageContext'
 import type { Message } from './storage'
+import { personalize, type Memory } from './memory'
 import type { Model } from './providers'
 
-export async function context(messages: Message[], model: Model, brief?: ImageBrief) {
+export async function context(messages: Message[], model: Model, brief?: ImageBrief, memory?: Memory) {
   if (model.mode === 'image') {
     if (!brief || brief.missing)
       throw new Error('Describe what you want to create or attach a reference image.')
@@ -29,9 +30,10 @@ export async function context(messages: Message[], model: Model, brief?: ImageBr
       (i < messages.length - 1 && (message.model.mode === 'image' || messages[i + 1].error))
     )
       continue
-    const content = message.file
+    const text = message.file
       ? message.content + '\n\nAttached file ' + message.file.name + ':\n' + message.file.content
       : message.content
+    const content = i === messages.length - 1 ? personalize(text, memory) : text
     length += content.length
     if (length > 245000 || result.length === 99) break
     // Never replay a previous provider's pictures to a different provider.
@@ -65,6 +67,7 @@ export async function generate(
   onText: (text: string) => void,
   allowImageTool = true,
   brief?: ImageBrief,
+  memory?: Memory,
 ) {
   const response = await fetch('/api/generate', {
     method: 'POST',
@@ -77,7 +80,7 @@ export async function generate(
       keySource: key ? 'browser' : 'server',
       model: model.id,
       mode: model.mode,
-      messages: await context(messages, model, brief),
+      messages: await context(messages, model, brief, memory),
       allowImageTool,
     }),
   })

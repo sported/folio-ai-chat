@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  BookUser,
   ChevronDown,
   Images,
   KeyRound,
@@ -43,6 +44,8 @@ import {
   type Keys,
   type Message,
 } from './storage'
+import { emptyMemory, memoryCommand } from './memory'
+import { MemoryManager } from './MemoryManager'
 import { generate } from './generate'
 import { imageBrief, recentVisual, mentionsPicture } from './imageContext'
 import { asksForImage, imageTarget } from './images'
@@ -54,7 +57,16 @@ import { Transcript } from './transcript'
 import './style.css'
 
 type Modal =
-  'import' | 'imageModels' | 'keys' | 'models' | 'search' | 'settings' | 'view' | 'edit' | 'delete'
+  | 'memory'
+  | 'import'
+  | 'imageModels'
+  | 'keys'
+  | 'models'
+  | 'search'
+  | 'settings'
+  | 'view'
+  | 'edit'
+  | 'delete'
 type Job = { id: string; abort: AbortController; saving?: boolean }
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const modifier = isMac ? '⌘' : 'Ctrl'
@@ -72,6 +84,8 @@ function App() {
   const [keys, setKeys] = useState<Keys>({})
   const [ready, setReady] = useState(false)
   const [cloud, setCloud] = useState(false)
+  const [memory, setMemory] = useState(emptyMemory)
+  const [memoryDraft, setMemoryDraft] = useState<string>()
   const [loadError, setLoadError] = useState('')
   const [localCount, setLocalCount] = useState(0)
   const [importing, setImporting] = useState(false)
@@ -99,6 +113,11 @@ function App() {
   const imageChat = chats.find((c) => c.id === selectedImage?.chatId)
   const close = () => setModal(undefined)
   const focus = () => requestAnimationFrame(() => input.current?.focus())
+  const openMemory = (text?: string) => {
+    setDrawer(false)
+    setMemoryDraft(text)
+    setModal('memory')
+  }
   const openKeys = (id?: Provider) => {
     setDrawer(false)
     setKeyTarget(id)
@@ -107,7 +126,8 @@ function App() {
 
   useEffect(() => {
     loadWorkspace()
-      .then(({ chats, images, keys, cloud, localCount }) => {
+      .then(({ chats, images, keys, cloud, localCount, memory }) => {
+        setMemory(memory)
         setCloud(cloud)
         setLocalCount(localCount)
         if (localCount && !getSetting('deferImport', false)) setModal('import')
@@ -249,6 +269,14 @@ function App() {
 
   async function send(retry = false, proposal?: Message) {
     if (job || !ready) return
+    if (!retry && !proposal) {
+      const detail = memoryCommand(draft.text)
+      if (detail !== undefined) {
+        if (draft.file || draft.pictures?.length)
+          return notify('Remove attachments before saving a memory.')
+        return openMemory(detail)
+      }
+    }
     if (unsaved.some((item) => item.chat.id === current))
       return notify('Save this conversation before continuing.')
     const original = retry ? active?.messages.at(-2) : undefined
@@ -323,10 +351,16 @@ function App() {
       const key = serverKey ? undefined : await readKey(target.provider)
       if (!serverKey && !key) throw new Error('Add the API key again in API keys.')
       // Leave a retryable state if the browser closes before the provider responds.
-      await saveChat({
-        ...chat,
-        messages: [...chat.messages, { ...answer, error: 'Generation was interrupted.' }],
-      })
+      const latestMemory = await saveChat(
+        {
+          ...chat,
+          messages: [...chat.messages, { ...answer, error: 'Generation was interrupted.' }],
+        },
+        undefined,
+        target.mode === 'chat',
+      )
+      if (target.mode === 'chat')
+        setMemory((old) => (old.revision === memory.revision ? (latestMemory ?? emptyMemory) : old))
       const { blob, imagePrompt } = await generate(
         target,
         chat.messages,
@@ -338,6 +372,7 @@ function App() {
         },
         !draft.textOnly || retry,
         brief,
+        latestMemory,
       )
       if (imagePrompt) {
         answer.imagePrompt = imagePrompt
@@ -464,6 +499,11 @@ function App() {
           <button className={'row ' + (library ? 'selected' : '')} onClick={() => navigate('library')}>
             <Images />
             Image library
+          </button>
+          <button className="row" aria-label="Memory" onClick={() => openMemory()}>
+            <BookUser /> Memory
+            <span className="spacer" />
+            {!!memory.items.length && <kbd>{memory.enabled ? memory.items.length : 'Paused'}</kbd>}
           </button>
         </nav>
         <div className="recents">
@@ -616,12 +656,34 @@ function App() {
         )}
         {!library && (
           <footer>
+            {!!memory.items.length && model.mode === 'chat' && !autoImage && (
+              <button className="memory-status" onClick={() => openMemory()} title="Manage memory">
+                <BookUser size={13} /> {memory.enabled ? 'Memory on' : 'Memory paused'}
+              </button>
+            )}
             {job?.saving && cloud
               ? 'Saving to private storage…'
               : 'Folio can make mistakes. Check important information.'}
           </footer>
         )}
       </main>
+      {modal === 'memory' && (
+        <MemoryManager
+          memory={memory}
+          cloud={cloud}
+          initial={memoryDraft}
+          close={close}
+          update={(saved, added) => {
+            setMemory(saved)
+            if (added && memoryDraft !== undefined) {
+              change({ text: '' })
+              close()
+              focus()
+              notify(saved.enabled ? 'Memory saved.' : 'Memory saved. Memory is paused.')
+            }
+          }}
+        />
+      )}
       {modal === 'keys' && (
         <KeyManager
           close={close}
@@ -685,6 +747,7 @@ function App() {
                 try {
                   await importHistory()
                   const state = await loadWorkspace()
+                  setMemory(state.memory)
                   setChats(state.chats)
                   setImages(state.images)
                   setLocalCount(0)
@@ -716,6 +779,10 @@ function App() {
               Manage API keys
               <span className="spacer" />
               {Object.keys(keys).length} saved
+            </button>
+            <button className="row" onClick={() => openMemory()}>
+              <BookUser /> Manage memory <span className="spacer" />
+              {memory.enabled ? memory.items.length + ' saved' : 'Paused'}
             </button>
             {!!localCount && (
               <button

@@ -9,6 +9,7 @@ import {
 } from 'react'
 import {
   ArrowUp,
+  BookUser,
   CodeXml,
   FileText,
   GraduationCap,
@@ -25,6 +26,7 @@ import {
   Paperclip,
 } from 'lucide-react'
 import { type Message } from './storage'
+import { memoryCommand } from './memory'
 import type { ImageBrief } from './imageContext'
 import { Dialog } from './dialogs'
 import { imageLinks, withoutLinks, downloadImage, type ImageLink } from './imageLinks'
@@ -214,7 +216,10 @@ export function Composer({
   const [linkText, setLinkText] = useState('')
   const entry = imageLinks(linkText.trim())[0]
   const validEntry = entry?.address === linkText.trim()
-  const candidates = imageLinks(draft.text).filter((item) => !ignored.includes(item.address))
+  const remembering = memoryCommand(draft.text) !== undefined
+  const candidates = remembering
+    ? []
+    : imageLinks(draft.text).filter((item) => !ignored.includes(item.address))
   const link = candidates[0]
   function attachLinks(links: ImageLink[], text?: string) {
     if (links.length + pictures.length + processing.current > maxPictures) {
@@ -316,6 +321,7 @@ export function Composer({
         return
       }
       const pasted = event.clipboardData?.getData('text/plain') ?? ''
+      if (remembering || memoryCommand(pasted) !== undefined) return
       const links = imageLinks(pasted).filter((item) => item.direct)
       if (!links.length) return
       event.preventDefault()
@@ -547,10 +553,13 @@ export function Composer({
             <button
               className="send icon"
               disabled={pending > 0 || !!failed}
-              aria-label={image || autoImage ? 'Generate image' : 'Send message'}
+              aria-label={
+                remembering ? 'Review memory' : image || autoImage ? 'Generate image' : 'Send message'
+              }
+              title={remembering ? 'Review memory' : undefined}
               onClick={submit}
             >
-              <ArrowUp size={22} strokeWidth={2.4} />
+              {remembering ? <BookUser size={19} /> : <ArrowUp size={22} strokeWidth={2.4} />}
             </button>
           )}
         </div>

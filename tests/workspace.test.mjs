@@ -151,3 +151,53 @@ test('configured providers are detected without returning their server keys to t
   assert.equal(sent, 'Bearer provider-mock-only')
   assert.doesNotMatch(await response.text(), /provider-mock-only/)
 })
+
+test('memory survives concurrent chat changes, has its own revision and never reappears after removal', async () => {
+  const { call, files } = fixture()
+  const first = chat()
+  const action = { action: 'saveMemory', items: ['  I prefer Celsius.  '], enabled: true }
+  const [chatSave, memorySave] = await Promise.all([
+    call({ action: 'save', chat: first }),
+    call({ ...action, extraneous: 'private-placeholder' }),
+  ])
+  assert.equal(chatSave.status, 200)
+  assert.equal(memorySave.status, 200)
+  const { revision } = await memorySave.json()
+  const chatRevision = (await chatSave.json()).revision
+  const saved = await (await call()).json()
+  assert.deepEqual(saved.memory, { items: ['I prefer Celsius.'], enabled: true, revision })
+  assert.equal(saved.chats.length, 1)
+  assert.doesNotMatch(files.get(indexPath).data, /private-placeholder/)
+  const paused = await call({ ...action, enabled: false, revision })
+  assert.equal(paused.status, 200)
+  const pausedRevision = (await paused.json()).revision
+  const retry = await call({ action: 'save', chat: first, revision: chatRevision, includeMemory: true })
+  const next = await retry.json()
+  assert.equal(next.memory.enabled, false)
+  assert.equal(next.memory.revision, pausedRevision)
+  assert.equal((await call({ ...action, revision })).status, 409)
+  assert.equal((await call({ action: 'deleteChat', id: first.id, revision: next.revision })).status, 200)
+  assert.deepEqual((await (await call()).json()).memory.items, ['I prefer Celsius.'])
+  assert.equal((await call({ ...action, items: [], revision: pausedRevision })).status, 200)
+  assert.equal((await call({ ...action, revision: pausedRevision })).status, 409)
+  assert.doesNotMatch(files.get(indexPath).data, /Celsius/)
+})
+
+test('an invalid or cross-site memory write cannot change the workspace', async () => {
+  const { call, files } = fixture()
+  const update = { action: 'saveMemory', enabled: true, items: ['My name is Sana.'] }
+  assert.equal((await call(update, '', { 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.equal((await call(update, '', { authorization: 'Basic invalid' })).status, 401)
+  for (const items of [
+    null,
+    ['  '],
+    ['a', ' A '],
+    ['x'.repeat(241)],
+    Array.from({ length: 21 }, (_, i) => String(i)),
+    [{ text: 'secret' }],
+  ]) {
+    assert.equal((await call({ ...update, items })).status, 400)
+  }
+  assert.equal((await call({ ...update, enabled: 'yes' })).status, 400)
+  assert.equal(files.size, 0)
+})

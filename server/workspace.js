@@ -43,7 +43,19 @@ const artwork = z.object({
 
 // Only persist known fields. In particular no credentials, request headers or storage URLs.
 export const mutation = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('save'), chat, revision: id.optional(), image: artwork.optional() }),
+  z.object({
+    action: z.literal('save'),
+    chat,
+    revision: id.optional(),
+    image: artwork.optional(),
+    includeMemory: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('saveMemory'),
+    enabled: z.boolean(),
+    items: z.array(z.string().trim().min(1).max(240)).max(20),
+    revision: id.optional(),
+  }),
   z.object({ action: z.literal('importImage'), image: artwork }),
   z.object({ action: z.literal('deleteChat'), id, revision: id }),
   z.object({ action: z.literal('deleteImage'), id }),
@@ -72,7 +84,13 @@ export function references(doc) {
 }
 
 function change(current, action, revision) {
-  let { chats, images } = current
+  let { chats, images, memory } = current
+  if (action.action === 'saveMemory') {
+    if (memory?.revision !== action.revision) throw conflict()
+    if (new Set(action.items.map((item) => item.toLowerCase())).size !== action.items.length)
+      throw invalid()
+    memory = { enabled: action.enabled, items: action.items, revision }
+  }
   if (action.action === 'save' || action.action === 'deleteChat') {
     const id = action.action === 'save' ? action.chat.id : action.id
     const previous = chats.find((c) => c.id === id)
@@ -88,7 +106,7 @@ function change(current, action, revision) {
     images = [action.image, ...images]
   }
   if (action.action === 'deleteImage') images = images.filter((i) => i.id !== action.id)
-  return { chats, images }
+  return { chats, images, memory }
 }
 
 const root = process.env.VERCEL_ENV === 'preview' ? 'folio-preview/v1/' : 'folio/v1/'
@@ -159,7 +177,9 @@ export async function update(storage, body) {
     }
     const obsolete = [...before.keys()].filter((id) => !after.has(id)).map(mediaPath)
     if (obsolete.length) await storage.del(obsolete)
-    return { revision }
+    // The pre-generation save already loads the newest snapshot. Reuse it to
+    // honor edits, deletions and pauses in other tabs without another Blob read.
+    return action.includeMemory ? { revision, memory: next.memory } : { revision }
   }
   throw conflict()
 }
