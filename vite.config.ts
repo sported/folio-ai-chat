@@ -10,9 +10,12 @@ import workspace from './api/workspace.js'
 // @ts-expect-error Shared JavaScript guard for local and Vercel runtimes.
 import { requireLogin } from './server/auth.js'
 
+// @ts-expect-error The server and Vite must recognize the same variable names.
+import { providerVariables } from './server/providers.js'
+
 function protect(server: ViteDevServer | PreviewServer) {
   const { mode, envDir } = server.config
-  const names = ['FOLIO_PASSWORD', 'OPENAI', 'XAI', 'CLAUDE', 'GEMINI', 'MISTRAL', 'DEEPSEEK']
+  const names = ['FOLIO_PASSWORD', ...Object.values<string[]>(providerVariables).flat()]
   const env = loadEnv(mode, envDir, names)
   for (const name of names) if (env[name]) process.env[name] = env[name]
   if (!process.env.FOLIO_PASSWORD?.trim()) {

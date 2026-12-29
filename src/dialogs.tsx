@@ -13,7 +13,15 @@ import {
   X,
 } from 'lucide-react'
 import { providerIds, providers, label, supports, type Model, type Provider } from './providers'
-import { listKeys, writeKey, type Chat, type Keys } from './storage'
+import {
+  hasServerKey,
+  hasBrowserKey,
+  preferBrowserKey,
+  listKeys,
+  writeKey,
+  type Chat,
+  type Keys,
+} from './storage'
 
 export function Logo({ id }: { id: Provider }) {
   return <img className={'logo ' + id} src={providers[id].logo} alt="" width="20" height="20" />
@@ -76,10 +84,38 @@ export function KeyManager({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState(false)
+  const [verified, setVerified] = useState(false)
+  async function checkOpenAI() {
+    setBusy(true)
+    setVerified(false)
+    setError('')
+    try {
+      const result = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'checkOpenAI' }),
+        redirect: 'error',
+        cache: 'no-store',
+      })
+      const data = await result.json()
+      if (result.ok && data.ok) setVerified(true)
+      else setError(data.error || 'Could not verify the OpenAI key.')
+    } catch {
+      setError('Cannot reach the key check. Refresh Folio and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function switchSource(id: Provider) {
+    preferBrowserKey(id, keys[id] === true)
+    update(await listKeys(), id)
+    open()
+  }
   function open(provider?: Provider) {
     setValue('')
     setVisible(false)
     setRemoving(false)
+    setVerified(false)
     setError('')
     select(provider)
   }
@@ -135,6 +171,37 @@ export function KeyManager({
                   if (value.trim()) save(value.trim())
                 }}
               >
+                {(id === 'openai' || hasServerKey(id)) && (
+                  <div className="key-source">
+                    <p>
+                      {hasServerKey(id)
+                        ? keys[id] === true
+                          ? 'Using the Vercel key.'
+                          : 'Using the browser key. A Vercel key is also available.'
+                        : 'No OpenAI key detected on this deployment. Set OPENAI or OPENAI_API_KEY in Vercel for Production, then redeploy.'}
+                    </p>
+                    {hasServerKey(id) && (
+                      <div className="row">
+                        {id === 'openai' && (
+                          <button disabled={busy} type="button" onClick={checkOpenAI}>
+                            Check Vercel key
+                          </button>
+                        )}
+                        {hasBrowserKey(id) && (
+                          <button type="button" disabled={busy} onClick={() => switchSource(id)}>
+                            {keys[id] === true ? 'Use saved browser key' : 'Use Vercel key'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {verified && (
+                      <p role="status" className="hint">
+                        OpenAI accepted the Vercel key for listing models. Billing and image access can
+                        still vary.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div className="key-input">
                   <input
                     data-focus
@@ -169,7 +236,7 @@ export function KeyManager({
                     Get API key <ArrowUpRight size={14} />
                   </a>
                   <span className="spacer" />
-                  {typeof keys[id] === 'string' && (
+                  {hasBrowserKey(id) && (
                     <button
                       type="button"
                       disabled={busy}
@@ -181,7 +248,7 @@ export function KeyManager({
                     </button>
                   )}
                   <button className="primary" disabled={busy || !value.trim()}>
-                    Save key
+                    {hasServerKey(id) ? 'Use browser key' : 'Save key'}
                   </button>
                 </div>
               </form>
@@ -192,8 +259,8 @@ export function KeyManager({
       <div className="note">
         <LockKeyhole size={16} />
         <span>
-          Vercel keys stay on the server and can be used by anyone signed in. Keys entered here are
-          encrypted in this browser and take priority. Neither type is saved with your chats.
+          Vercel keys stay on the server and can be used by anyone signed in. A browser override applies
+          only to this browser. Keys are never saved with your chats.
         </span>
       </div>
     </Dialog>

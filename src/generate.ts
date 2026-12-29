@@ -1,9 +1,22 @@
-import { dataURL, maxPictures } from './images'
+import { maxPictures, referenceURL } from './images'
+import type { ImageBrief } from './imageContext'
 import type { Message } from './storage'
 import type { Model } from './providers'
 
-export async function context(messages: Message[], model: Model) {
-  const mode = model.mode
+export async function context(messages: Message[], model: Model, brief?: ImageBrief) {
+  if (model.mode === 'image') {
+    if (!brief || brief.missing)
+      throw new Error('Describe what you want to create or attach a reference image.')
+    return [
+      {
+        role: 'user' as const,
+        content: brief.prompt,
+        ...(brief.pictures.length
+          ? { images: await Promise.all(brief.pictures.map(referenceURL)) }
+          : {}),
+      },
+    ]
+  }
   let remaining = maxPictures
   // Keep complete turns, omit failed requests and image outputs, and limit payload size.
   const result: { role: Message['role']; content: string; images?: string[] }[] = []
@@ -16,27 +29,29 @@ export async function context(messages: Message[], model: Model) {
       (i < messages.length - 1 && (message.model.mode === 'image' || messages[i + 1].error))
     )
       continue
-    const content =
-      mode === 'image'
-        ? message.content.replace(/^\/(?:image|imagine)\s+/i, '')
-        : message.file
-          ? message.content + '\n\nAttached file ' + message.file.name + ':\n' + message.file.content
-          : message.content
+    const content = message.file
+      ? message.content + '\n\nAttached file ' + message.file.name + ':\n' + message.file.content
+      : message.content
     length += content.length
     if (length > 245000 || result.length === 99) break
     // Never replay a previous provider's pictures to a different provider.
-    const pictures = message.model.provider === model.provider ? message.pictures : undefined
+    const pictures = brief
+      ? i === messages.length - 1
+        ? brief.pictures
+        : undefined
+      : message.model.provider === model.provider
+        ? message.pictures
+        : undefined
     if (pictures?.length && pictures.length > remaining) break
     const item: { role: Message['role']; content: string; images?: string[] } = {
       role: message.role,
       content,
     }
     if (pictures?.length) {
-      item.images = await Promise.all(pictures.map((p) => dataURL(p.blob)))
+      item.images = await Promise.all(pictures.map(referenceURL))
       remaining -= pictures.length
     }
     result.unshift(item)
-    if (mode === 'image') break
   }
   if (result[0]?.role === 'assistant') result.shift()
   return result
@@ -49,6 +64,7 @@ export async function generate(
   signal: AbortSignal,
   onText: (text: string) => void,
   allowImageTool = true,
+  brief?: ImageBrief,
 ) {
   const response = await fetch('/api/generate', {
     method: 'POST',
@@ -58,15 +74,21 @@ export async function generate(
     headers: { 'Content-Type': 'application/json', ...(key ? { 'x-provider-key': key } : {}) },
     body: JSON.stringify({
       provider: model.provider,
+      keySource: key ? 'browser' : 'server',
       model: model.id,
       mode: model.mode,
-      messages: await context(messages, model),
+      messages: await context(messages, model, brief),
       allowImageTool,
     }),
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new Error(data?.error ?? 'The request failed. Try again in a moment.')
+    if (typeof data?.error === 'string') throw new Error(data.error)
+    if (response.status === 413)
+      throw new Error('This request is too large. Try fewer images or a shorter prompt.')
+    if ([408, 504].includes(response.status))
+      throw new Error('The request timed out. Check provider usage before retrying.')
+    throw new Error('The request failed (HTTP ' + response.status + '). Please try again later.')
   }
   if (model.mode === 'image') {
     if (!/^image\/(jpeg|png|webp)$/.test(response.headers.get('content-type') ?? ''))

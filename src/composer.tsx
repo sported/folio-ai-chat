@@ -25,6 +25,7 @@ import {
   Paperclip,
 } from 'lucide-react'
 import { type Message } from './storage'
+import type { ImageBrief } from './imageContext'
 import { Dialog } from './dialogs'
 import { imageLinks, withoutLinks, downloadImage, type ImageLink } from './imageLinks'
 import { Attachment } from './attachment'
@@ -141,12 +142,14 @@ export type Draft = {
   file?: Message['file']
   pictures?: PictureInput[]
   textOnly?: boolean
+  freshImage?: boolean
 }
 interface ComposerProps {
   input: RefObject<HTMLTextAreaElement | null>
   draft: Draft
   change: Dispatch<SetStateAction<Draft>>
   autoImage?: string
+  brief?: ImageBrief
   busy: boolean
   mode: Mode
   setMode: (mode: Mode) => void
@@ -160,6 +163,7 @@ export function Composer({
   draft,
   change,
   autoImage,
+  brief,
   busy,
   mode,
   setMode,
@@ -346,6 +350,29 @@ export function Composer({
           }
         }}
       >
+        {brief?.contextual && !pending && (
+          <div className="image-context row">
+            {brief.inherited.map((picture, i) => (
+              <Attachment key={i} picture={picture} />
+            ))}
+            <span>
+              {brief.inherited.length
+                ? brief.inherited.length === 1
+                  ? 'Using previous image'
+                  : 'Using previous images'
+                : 'Using recent chat'}
+            </span>
+            <button
+              type="button"
+              className="icon"
+              title="Start without previous context"
+              aria-label="Start without previous context"
+              onClick={() => change({ ...draft, freshImage: true })}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {(pictures.length > 0 || pending > 0) && (
           <div className="picture-strip">
             {pictures.map((picture, i) => (
@@ -424,7 +451,12 @@ export function Composer({
           onChange={(e) => {
             const text = e.target.value
             if (ignored.length) setIgnored(ignored.filter((address) => text.includes(address)))
-            change((old) => ({ ...old, text, textOnly: !!text && old.textOnly }))
+            change((old) => ({
+              ...old,
+              text,
+              textOnly: !!text && old.textOnly,
+              freshImage: !!text && old.freshImage,
+            }))
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

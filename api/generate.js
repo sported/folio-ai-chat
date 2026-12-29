@@ -1,6 +1,6 @@
 import { requireLogin } from '../server/auth.js'
 import { imageType } from '../server/image-type.js'
-import { providerKey } from '../server/providers.js'
+import { providerKey, providerVariables } from '../server/providers.js'
 
 // Never log request bodies, headers or upstream errors. Providers may echo keys.
 const hosts = {
@@ -16,15 +16,85 @@ function reply(error, status = 400) {
   return Response.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
-function failure(status) {
-  if (status === 401 || status === 403) return 'Check your API key and access to this model in API keys.'
-  if (status === 402) return 'Your provider needs billing or more credits before you can use this model.'
-  if (status === 429)
-    return 'Your provider’s rate or spending limit was reached. Check your balance or try again later.'
-  if (status === 404) return 'Model unavailable. Select another model or check your custom model ID.'
-  if (status === 413) return 'This chat is too long for the model. Try a shorter prompt or a new chat.'
-  if (status >= 500) return 'The provider is unavailable right now. Try again in a moment.'
-  return 'The provider declined the request. Check your key, model and prompt, then try again.'
+// Match only known cases. Provider messages can contain fragments of a secret or prompt.
+async function failure(response, provider, serverKey) {
+  const { status } = response
+  const data = await response.json().catch(() => null)
+  const error = data?.error ?? data
+  const reason = [error?.code, error?.type, error?.message, typeof error === 'string' ? error : '']
+    .filter((x) => typeof x === 'string')
+    .join(' ')
+    .toLowerCase()
+  const name = {
+    openai: 'OpenAI',
+    grok: 'xAI',
+    claude: 'Claude',
+    deepseek: 'DeepSeek',
+    gemini: 'Gemini',
+    mistral: 'Mistral',
+  }[provider]
+  if (/moderation|content_policy|content_filter|safety system|safety filter/.test(reason))
+    return name + ' blocked this request under its content policy. Revise the prompt or reference image.'
+  if (
+    /insufficient_quota|billing_hard_limit|credit balance|out of credits|exceeded your current quota/.test(
+      reason,
+    ) ||
+    status === 402
+  )
+    return name + ' has no available API credits. Check the billing and spending limits for this key.'
+  if (/organization.*verif|verify.*organization/.test(reason))
+    return 'This model requires organization verification. Complete verification in your provider account or choose another model.'
+  if (status === 401 || /invalid_api_key|incorrect api key/.test(reason))
+    return serverKey
+      ? name +
+          ' rejected the Vercel key. Check ' +
+          providerVariables[provider][0] +
+          ' in Production and redeploy.'
+      : name + ' rejected the browser key. Replace or remove it in API keys.'
+  if (status === 404 || /model_not_found|model.*does not exist|unsupported_model/.test(reason))
+    return (
+      name +
+      ' could not use this model. Select another model or check model access for your API project.'
+    )
+  if (status === 403)
+    return name + ' denied access. Check API key permissions and model access for this project.'
+  if (status === 429) return name + ' reached a rate limit. Wait a moment before trying again.'
+  if (status === 413 || /image.*(too large|size limit)|context_length_exceeded/.test(reason))
+    return 'The request is too large. Shorten the prompt or use fewer reference images.'
+  if (status === 408 || status === 504)
+    return name + ' timed out. Check your provider usage before retrying.'
+  if (status >= 500) return name + ' is unavailable right now. Try again in a moment.'
+  if (/image.*(format|unsupported|invalid)|invalid_image/.test(reason))
+    return name + ' could not use the reference image. Try a PNG or JPEG, or remove the reference.'
+  return name + ' declined this request. Check the model and prompt, then try again.'
+}
+
+async function checkOpenAI(signal) {
+  const key = providerKey('openai')
+  if (!key)
+    return reply(
+      'No OpenAI server key detected. Add OPENAI or OPENAI_API_KEY to Production and redeploy.',
+      400,
+    )
+  if (!/^[!-~]{5,2048}$/.test(key))
+    return reply('The OpenAI server key has invalid characters. Check its value and redeploy.', 400)
+  try {
+    const response = await fetch(hosts.openai + '/models', {
+      headers: { Authorization: 'Bearer ' + key },
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    })
+    if (response.status === 403)
+      return reply(
+        'OpenAI denied permission to list models. Restricted keys may still work for generation.',
+        403,
+      )
+    if (!response.ok) return reply(await failure(response, 'openai', true), response.status)
+    await response.body?.cancel()
+    return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch {
+    return reply('Could not reach OpenAI to check the key. Try again later.', 502)
+  }
 }
 
 // Only locally encoded raster images are accepted. Never forward arbitrary URLs.
@@ -254,12 +324,27 @@ function textResponse(body, allowImageTool) {
 
 async function imageResponse(response) {
   const data = await response.json()
-  const parts = data.candidates?.[0]?.content?.parts
-  const raw =
-    parts?.find((p) => !p.thought && p.inlineData)?.inlineData?.data ?? data.data?.[0]?.b64_json
-  if (typeof raw !== 'string' || !raw)
-    return reply('No image was returned. Try a different prompt or image model.', 422)
-  const bytes = Buffer.from(raw, 'base64')
+  const candidate = data.candidates?.[0]
+  const image = data.data?.[0]
+  if (
+    data.promptFeedback?.blockReason ||
+    ['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT'].includes(
+      candidate?.finishReason,
+    ) ||
+    image?.respect_moderation === false
+  )
+    return reply(
+      'The image was blocked by the provider’s safety checks. Revise the prompt or reference.',
+      422,
+    )
+  const part = candidate?.content?.parts?.find((p) => !p.thought && (p.inlineData || p.inline_data))
+  const raw = (part?.inlineData ?? part?.inline_data)?.data ?? image?.b64_json
+  if (typeof raw !== 'string' || !raw.trim())
+    return reply(
+      'The provider returned no image. Try a more specific description or choose a different image model.',
+      422,
+    )
+  const bytes = Buffer.from(raw.replace(/^data:image\/(?:jpeg|png|webp);base64,/i, ''), 'base64')
   const type = imageType(bytes)
   if (!type) return reply('Unsupported image format returned by provider.', 502)
   let offset = 0
@@ -286,6 +371,7 @@ export default {
       return reply('Expected JSON.', 415)
     if (Number(headers.get('content-length')) > 4200000) return reply('Request too large.', 413)
     const data = await request.json().catch(() => null)
+    if (data?.action === 'checkOpenAI') return checkOpenAI(request.signal)
     const { provider, model, mode, messages } = data ?? {}
     if (
       typeof provider !== 'string' ||
@@ -296,8 +382,19 @@ export default {
       (mode === 'image' && !['openai', 'grok', 'gemini'].includes(provider))
     )
       return reply('Invalid model or provider.')
-    const key = headers.get('x-provider-key') ?? providerKey(provider)
-    if (!key || !/^[!-~]{5,2048}$/.test(key)) return reply('Enter a valid API key.', 401)
+    const serverKey = data.keySource === 'browser' ? undefined : providerKey(provider)
+    const key = serverKey ?? (data.keySource === 'server' ? undefined : headers.get('x-provider-key'))
+    if (!key || !/^[!-~]{5,2048}$/.test(key))
+      return reply(
+        serverKey
+          ? 'The Vercel key contains invalid characters. Check ' +
+              providerVariables[provider][0] +
+              ' and redeploy.'
+          : 'No usable API key. Set ' +
+              providerVariables[provider][0] +
+              ' in Production and redeploy, or add a browser key.',
+        401,
+      )
     if (
       !Array.isArray(messages) ||
       messages.length < 1 ||
@@ -338,12 +435,15 @@ export default {
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(270000)]),
       })
       if (!response.ok) {
-        await response.body?.cancel()
-        return reply(failure(response.status), response.status)
+        return reply(await failure(response, provider, !!serverKey), response.status)
       }
       if (mode === 'image') return await imageResponse(response)
       return textResponse(response.body, allowImageTool)
-    } catch {
+    } catch (error) {
+      if (error?.name === 'TimeoutError')
+        return reply('The provider timed out. Check your usage before retrying.', 504)
+      if (error instanceof SyntaxError)
+        return reply('The provider returned an unreadable response. Try again later.', 502)
       return reply('The provider could not be reached. Try again later.', 502)
     }
   },

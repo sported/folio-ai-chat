@@ -269,3 +269,67 @@ test('OpenAI receives reference photos via multipart, Gemini via inlineData', as
     }
   }
 })
+
+function isolateOpenAI(t) {
+  for (const name of ['OPENAI', 'OPENAI_API_KEY', 'OPENAI_KEY', 'OPEN_AI', 'OPENAO']) {
+    const previous = process.env[name]
+    delete process.env[name]
+    t.after(() => {
+      if (previous === undefined) delete process.env[name]
+      else process.env[name] = previous
+    })
+  }
+}
+
+test('OpenAI checks and generation use the deployment key unless the browser is explicitly chosen', async (t) => {
+  isolateOpenAI(t)
+  const seen = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    seen.push([url, init.headers.Authorization])
+    return Response.json({ data: [{ b64_json: photo }] })
+  })
+  const check = () => ask({ action: 'checkOpenAI' })
+  assert.equal((await check()).status, 400)
+  assert.equal(seen.length, 0)
+  process.env.OPENAI_API_KEY = '  "Bearer mock-long-name"  '
+  assert.deepEqual(await (await check()).json(), { ok: true })
+  assert.deepEqual(seen[0], ['https://api.openai.com/v1/models', 'Bearer mock-long-name'])
+  process.env.OPENAI = 'mock-short-name'
+  const image = { mode: 'image', model: 'gpt-image-2' }
+  const result = await ask(image)
+  assert.equal(result.status, 200)
+  assert.equal(result.headers.get('content-type'), 'image/png')
+  assert.deepEqual(seen[1], ['https://api.openai.com/v1/images/generations', 'Bearer mock-short-name'])
+  await ask({ ...image, keySource: 'browser' })
+  assert.equal(seen[2][1], 'Bearer ' + fakeKey)
+  delete process.env.OPENAI
+  delete process.env.OPENAI_API_KEY
+  process.env.OPENAO = 'mock-alias'
+  await ask({ ...image, keySource: 'server' })
+  assert.equal(seen[3][1], 'Bearer mock-alias')
+  delete process.env.OPENAO
+  assert.equal((await ask({ ...image, keySource: 'server' })).status, 401)
+  assert.equal(seen.length, 4)
+})
+
+test('OpenAI image errors distinguish bad keys, billing, model limits and safety without echoing secrets', async (t) => {
+  isolateOpenAI(t)
+  process.env.OPENAI = 'mock-secret-for-test'
+  let response
+  t.mock.method(globalThis, 'fetch', async () => response)
+  for (const [status, code, pattern] of [
+    [401, 'invalid_api_key', /rejected the Vercel key/],
+    [429, 'insufficient_quota', /billing/],
+    [403, 'verify your organization', /organization verification/],
+    [404, 'model_not_found', /model access/],
+    [400, 'moderation_blocked', /content policy/],
+    [400, 'invalid_image', /reference image/],
+  ]) {
+    response = Response.json({ error: { code, message: 'sensitive ' + process.env.OPENAI } }, { status })
+    const result = await ask({ mode: 'image', model: 'gpt-image-2' })
+    const { error } = await result.json()
+    assert.equal(result.status, status)
+    assert.match(error, pattern)
+    assert.doesNotMatch(error, /sensitive|mock-secret/)
+  }
+})

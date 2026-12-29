@@ -20,6 +20,8 @@ const message = z.object({
     .optional(),
   imageId: id.optional(),
   imagePrompt: z.string().optional(),
+  freshImage: z.boolean().optional(),
+  proposalIndex: z.int().nonnegative().optional(),
   error: z.string().optional(),
   file: z.object({ name: z.string(), content: z.string().max(100000) }).optional(),
 })

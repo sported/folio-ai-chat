@@ -10,6 +10,8 @@ export type Message = {
   imageId?: string
   pictures?: PictureInput[]
   imagePrompt?: string
+  freshImage?: boolean
+  proposalIndex?: number
   model: Model
   file?: { name: string; content: string }
   error?: string
@@ -26,6 +28,12 @@ export type Artwork = {
 export type Keys = Partial<Record<Provider, string | true>>
 let cloud = false
 let serverProviders: Provider[] = []
+const browserKeys = new Set<Provider>()
+export const hasServerKey = (provider: Provider) => serverProviders.includes(provider)
+export const hasBrowserKey = (provider: Provider) => browserKeys.has(provider)
+export function preferBrowserKey(provider: Provider, enabled: boolean) {
+  setSetting('useBrowserKey.' + provider, enabled)
+}
 
 interface Database extends DBSchema {
   chats: { key: string; value: Chat }
@@ -67,7 +75,11 @@ async function deviceKey() {
 const encoder = new TextEncoder()
 export async function writeKey(provider: Provider, value: string) {
   const db = await database()
-  if (!value) return db.delete('credentials', provider)
+  if (!value) {
+    await db.delete('credentials', provider)
+    preferBrowserKey(provider, false)
+    return
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: encoder.encode(provider) },
@@ -79,6 +91,7 @@ export async function writeKey(provider: Provider, value: string) {
     { iv, ciphertext, hint: value.length > 8 ? value.slice(-4) : '••••' },
     provider,
   )
+  preferBrowserKey(provider, hasServerKey(provider))
 }
 export async function readKey(provider: Provider) {
   const record = await (await database()).get('credentials', provider)
@@ -93,8 +106,14 @@ export async function readKey(provider: Provider) {
 export async function listKeys(): Promise<Keys> {
   const tx = (await database()).transaction('credentials')
   const keys: Keys = {}
-  for (const id of serverProviders) keys[id] = true
-  for (let c = await tx.store.openCursor(); c; c = await c.continue()) keys[c.key] = c.value.hint
+  browserKeys.clear()
+  for (let c = await tx.store.openCursor(); c; c = await c.continue()) {
+    browserKeys.add(c.key)
+    keys[c.key] = c.value.hint
+  }
+  // A key remembered before this deployment must not silently shadow the server.
+  for (const id of serverProviders)
+    if (!keys[id] || !getSetting('useBrowserKey.' + id, false)) keys[id] = true
   return keys
 }
 export async function loadWorkspace() {

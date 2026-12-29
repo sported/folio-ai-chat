@@ -14,11 +14,11 @@ Vercel checks the login before serving pages or files. All API handlers also ver
 
 The current Vercel project already has a private Blob store. For a new deployment, create or connect a **private** Blob store from the Vercel project's Storage tab. Vercel provisions the connection for you. The server SDK uses the injected Blob credential or the store ID and Vercel OIDC. No database or manually created Blob token is required. Redeploy after connecting a store or changing server settings. A different store starts empty.
 
-Set any provider keys you want to use across devices as sensitive production environment variables. The API returns only the names of configured providers to browsers. You can also enter a browser-specific key in Folio, which takes priority for that browser.
+Set any provider keys you want to use across devices as sensitive production environment variables. The API returns only the names of configured providers to browsers. The deployment key takes priority over keys saved on this device before configuration. To override this on one device, choose **Use saved browser key** or enter a key and choose **Use browser key**. Choose **Use Vercel key** to switch back.
 
 | Provider | Vercel variable |
 | --- | --- |
-| OpenAI | `OPENAI` |
+| OpenAI | `OPENAI` or `OPENAI_API_KEY` |
 | Anthropic Claude | `CLAUDE` |
 | xAI Grok | `XAI` |
 | Google Gemini | `GEMINI` |
@@ -27,7 +27,7 @@ Set any provider keys you want to use across devices as sensitive production env
 
 ## Getting started
 
-1. Open **API keys** to see which providers are configured. Enable API billing with the provider as needed.
+1. Open **API keys** to see which providers are configured. Under **OpenAI**, select **Check Vercel key** to verify that the deployment can list OpenAI models. This check does not generate content. A restricted key may lack permission to list models. Billing and access to individual models are separate.
 2. To add a browser-only key, choose a provider, paste the key and select **Save key**. Its first use checks it with the provider. Keys entered in a private window disappear when that private session ends.
 3. Pick a model from the upper left. Use **Custom model ID** to enter another compatible model. Send with Enter and add a line with Shift+Enter. Use **+** to attach a text or code file up to 100 KB, or paste images directly into the composer.
 4. Ask for an image directly or select **Create image**. Choose an image model and send a description. Select a generated image in **Image library** to download it, open its chat or delete the image. Click the image mode chip in the composer to return to text chat.
@@ -49,6 +49,7 @@ Set any provider keys you want to use across devices as sensitive production env
 - Ask a vision model such as Grok 4.3, GPT, Claude, Gemini or a compatible Mistral model about an image. Sending a picture without a question asks for a description. The current DeepSeek presets are text-only.
 - Try “Draw a fox in a snowy forest” in a Grok 4.3 chat. Folio shows the image model in the composer, sends the prompt to Grok Imagine with the same xAI key, and keeps Grok 4.3 selected for your next turn. OpenAI and Gemini have equivalent image routes. Click the × on the image chip before sending to request a text reply instead.
 - Use **Create image** or start a prompt with `/image` to force generation. Paste a reference image to edit it. If your current provider has no image model, select a compatible provider first. For less direct requests, Grok and OpenAI can also suggest a contextual image prompt for you to review. Click **Generate with** to use it.
+- After describing a scene, try “Now generate the image”. Follow up with “Make it blue” or “Remove the background”. Folio shows **Using recent chat** or **Using previous image** before sending. Click the × beside that context to omit it. A new upload takes the place of the previous picture. For an unrelated subject start a new chat or explicitly request a new scene.
 - Generated images are saved in **Image library**. Pasted inputs stay with their messages. Generation and editing may incur separate charges.
 
 Model availability and usage charges depend on your provider account. A consumer chat subscription may not include API credits.
@@ -62,7 +63,7 @@ Model availability and usage charges depend on your provider account. A consumer
 - Browser-only keys use Web Crypto AES-GCM with a fresh IV and a non-extractable device key in IndexedDB. The browser can decrypt keys automatically. Anyone with access to this browser profile can use them. Use a trusted personal device. Remove keys in **API keys** and revoke them at the provider to disable them.
 - The generation function forwards requests over HTTPS to fixed provider endpoints. It uses only the selected provider key and never forwards the site login. It avoids logging raw provider errors. The workspace API handles saving the conversation separately. Provider terms and retention policies apply. The project owner may incur hosting usage.
 - Attaching an image link sends the URL to Folio's download function on Vercel. The image host receives a request without your browser cookies or provider keys. Folio removes the attached link from the prompt and sends the resized image to the selected provider when you submit. Links left as text are included in the prompt.
-- A chat request includes up to 99 recent messages and 245,000 characters, including attached text. Changing providers in a thread sends the text context to the newly selected provider on the next message. Only the four most recent pictures from the same provider are eligible for follow-up questions. Failed turns and image generation turns are skipped. Requests for generation or editing send the prompt and any attached reference images. Browser dictation, when available, uses your browser's speech service.
+- A chat request includes up to 99 recent messages and 245,000 characters, including attached text. Changing providers in a thread sends the text context to the newly selected provider on the next message. Only the four most recent pictures from the same provider are eligible for follow-up questions. Failed turns are skipped. A question about a generated picture can include a copy of it. Image generation and edits can include up to eight recent messages (4,500 characters of background) and a previous picture or set of references from the same provider. Large images are resized for input without changing library originals. Browser dictation, when available, uses your browser's speech service.
 
 ## Development
 
@@ -77,6 +78,8 @@ npm run build
 ```
 
 Without a Blob connection, local Vite development uses IndexedDB. Deployed projects require a connected private store. Use a separate store for testing. Use localhost or HTTPS for Web Crypto. The UI tests start a separate server on port 3000 and use system Chromium when installed at /usr/bin/chromium. Otherwise install the Playwright browser with `npx playwright install chromium`. Local tests use synthetic credentials and simulated responses. They don't spend provider credits. To test a deployed site, set `TEST_BASE` to its trusted HTTPS origin and supply `FOLIO_TEST_PASSWORD` securely in the test environment.
+
+For an independent GitHub import, sync code updates into that repository and configure its own Vercel project. Under **Settings → Environment Variables**, set the provider keys for **Production** and redeploy. Use one variable per provider. For OpenAI, Folio checks `OPENAI` first, then `OPENAI_API_KEY`, then the legacy names `OPENAI_KEY`, `OPEN_AI` and `OPENAO`. Never prefix a provider key with `VITE_`. A separate private Blob store starts with an empty workspace.
 
 For updates, deploy the project root, including `vercel.json`, `proxy.js`, `server/` and `api/`, to the existing Vercel project with the Vite preset. A static upload of dist alone omits authentication and the API. The initial deployment was uploaded directly without a Git integration.
 

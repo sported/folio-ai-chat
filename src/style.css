@@ -1682,3 +1682,44 @@ details {
   text-decoration: underline;
   font-weight: 600;
 }
+.key-source {
+  font-size: 13px;
+  line-height: 1.45;
+  margin-bottom: 12px;
+  color: var(--muted);
+}
+.key-source .row {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.key-source button,
+.key-source .hint {
+  margin-top: 6px;
+}
+.key-source button {
+  font-weight: 600;
+  color: var(--link);
+}
+.image-context {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 3px 11px;
+  background: var(--shade);
+  padding: 5px 6px 5px 10px;
+  border-radius: 12px;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.image-context .attached-picture {
+  width: 34px;
+  min-width: 22px;
+}
+.image-context .thumbnail,
+.image-context .thumbnail img {
+  border-radius: 7px;
+}
+.image-context .icon {
+  width: 26px;
+  height: 26px;
+}

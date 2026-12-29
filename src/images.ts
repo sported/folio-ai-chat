@@ -10,14 +10,15 @@ export function mediaURL(media: RemoteMedia) {
   return '/api/workspace?media=' + encodeURIComponent(media.id)
 }
 
+export async function mediaBlob(media: Media) {
+  if (media instanceof Blob) return media
+  const response = await fetch(mediaURL(media), { cache: 'no-store', redirect: 'error' })
+  if (!response.ok) throw new Error('Could not load the saved image. Refresh and try again.')
+  return response.blob()
+}
+
 export async function dataURL(media: Media) {
-  let blob: Blob
-  if (media instanceof Blob) blob = media
-  else {
-    const response = await fetch(mediaURL(media), { cache: 'no-store', redirect: 'error' })
-    if (!response.ok) throw new Error('Could not load the saved image. Refresh and try again.')
-    blob = await response.blob()
-  }
+  const blob = await mediaBlob(media)
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)
@@ -70,27 +71,55 @@ export async function preparePicture(file: Blob, name: string): Promise<PictureI
   }
 }
 
+// Original library files can exceed the image input limit by several megabytes.
+// Resize only the copy sent to the provider, leaving the saved original untouched.
+export async function referenceURL(picture: PictureInput) {
+  const blob = await mediaBlob(picture.blob)
+  return dataURL(blob.size > maxBytes ? (await preparePicture(blob, picture.name)).blob : blob)
+}
+
 // Fast path for direct commands. Ambiguous requests stay with the chat model,
 // which can propose an image action for review without automatically billing it.
 const imageNoun =
   /^(?:images?|pictures?|pics?|photos?|photographs?|graphics?|wallpapers?|logos?|posters?|portraits?|illustrations?|drawings?|paintings?|sketches?|artwork|icons?|banners?|renders?|stickers?|avatars?|thumbnails?|mockups?)\b/
 const descriptiveWords = new Set(
-  'a an the me us my some one new another this beautiful detailed photorealistic photo-realistic realistic cinematic cool funny cute stylized 3d 2d digital watercolor cartoon ai square wide high-resolution custom landscape portrait anime abstract'.split(
+  'a an the me us my some one new another this that beautiful detailed photorealistic photo-realistic realistic cinematic cool funny cute stylized 3d 2d digital watercolor cartoon ai square wide high-resolution custom landscape portrait anime abstract'.split(
     ' ',
   ),
 )
 export function asksForImage(text: string, hasPictures: boolean) {
   const q = text.trim().toLowerCase().replace(/\s+/g, ' ')
-  if (/^\/(?:image|imagine) \S/.test(q)) return true
+  if (/^\/(?:image|imagine)(?: |$)/.test(q)) return true
   const command = q
+    .replace(/^now[, ]+/, '')
     .replace(/^(?:(?:hey |hi )?(?:grok|folio)[,!:]? )?(?:please )?/, '')
     .replace(/^(?:(?:can|would|could) you (?:please )?|i (?:want|need) you to )/, '')
+  if (
+    /^(?:make|create|generate|render|draw) (?:the |an? |this |that )?(?:image|picture) (?:using|based on|from|as per|according to) (?:the |our |your |my |this |that )?(?:description|story|discussion|prompt|conversation|idea)\b/.test(
+      command,
+    )
+  )
+    return true
   if (
     /\b(?:instructions?|prompts?|code|guide|tutorial|descriptions?|captions?|api|how to|steps|ideas?|html|css|javascript|svg)\b/.test(
       command,
     )
   )
     return false
+  if (
+    /\b(?:paragraph|sentence|essay|article|list|poem|story|summary|email|answer|reply|explanation|shorter|longer)\b/.test(
+      command,
+    ) &&
+    !/\b(?:picture|photo|image|poster|drawing)\b/.test(command)
+  )
+    return false
+  if (
+    hasPictures &&
+    /^(?:make (?:it|this|the (?:background|image|picture|sky|subject)) |(?:change|replace|remove|add|swap) (?:the |a |an |its |his |her )|(?:crop|brighten|darken|resize|rotate|regenerate|redo|zoom in|zoom out)\b)/.test(
+      command,
+    )
+  )
+    return true
   if (
     hasPictures &&
     /^(?:(?:edit|recolor|retouch|transform|modify|redesign|restyle|enhance|redraw)\b|(?:remove|change|replace) (?:the |this )?background\b|turn (?:this|these|it)\b.+\binto\b)/.test(
@@ -108,7 +137,7 @@ export function asksForImage(text: string, hasPictures: boolean) {
     /^(?:generate|make|create|design|produce|give|show|send|i want|i need) (.+)$/,
   )
   if (!request) return false
-  const words = request[1].split(' ', 10)
+  const words = request[1].replace(/[.!?]+$/, '').split(' ', 10)
   while (words.length > 1 && descriptiveWords.has(words[0]) && !imageNoun.test(words[0])) words.shift()
   const subject = words.join(' ')
   if (!imageNoun.test(subject)) return false

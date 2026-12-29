@@ -141,3 +141,40 @@ test('import is opt-in, preserves local originals, and skips credentials', async
   await expect(page.getByAltText('Original image')).toHaveJSProperty('naturalWidth', 1)
   expect(files.size).toBe(3)
 })
+
+test('private library image used for a follow-up question and an edit after reloading', async ({
+  page,
+}) => {
+  const { connect } = privateWorkspace()
+  await connect(page)
+  const requests: any[] = []
+  await page.route('**/api/generate', async (route) => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    if (body.mode === 'image') await route.fulfill({ body: png, contentType: 'image/png' })
+    else
+      await route.fulfill({
+        body: '{"text":"A tiger."}\n{"done":true}\n',
+        contentType: 'application/x-ndjson',
+      })
+  })
+  await page.goto('/')
+  const input = page.getByRole('textbox', { name: 'Message' })
+  await input.fill('Draw a tiger')
+  await input.press('Enter')
+  await expect(page.locator('.assistant .picture img')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.assistant .picture img')).toHaveJSProperty('naturalWidth', 1)
+  await input.fill('What is in the image?')
+  await expect(page.getByText('Using previous image')).toBeVisible()
+  await input.press('Enter')
+  await expect(page.getByText('A tiger.', { exact: true })).toBeVisible()
+  expect(requests[1].mode).toBe('chat')
+  expect(requests[1].messages.at(-1).images).toEqual(['data:image/png;base64,' + png.toString('base64')])
+  await input.fill('Change the background to green')
+  await input.press('Enter')
+  await expect(page.locator('.assistant .picture img')).toHaveCount(2)
+  expect(requests[2].mode).toBe('image')
+  expect(requests[2].messages[0].images).toEqual(requests[1].messages.at(-1).images)
+})

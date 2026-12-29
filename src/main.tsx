@@ -44,6 +44,7 @@ import {
   type Message,
 } from './storage'
 import { generate } from './generate'
+import { imageBrief, recentVisual, mentionsPicture } from './imageContext'
 import { asksForImage, imageTarget } from './images'
 import { Dialog, KeyManager, Logo, Models, SearchChats } from './dialogs'
 import { Scenery } from './scenery'
@@ -224,12 +225,27 @@ function App() {
   }
 
   const savedImage = preferred('image')
+  const history = active?.messages ?? []
+  const visual = draft.freshImage ? undefined : recentVisual(history, images, model.provider)
+  const hasReference =
+    !!draft.pictures?.length ||
+    !!(
+      visual &&
+      (visual.index >= history.length - 2 ||
+        mentionsPicture(draft.text) ||
+        mentionsPicture(history.at(-2)?.content ?? ''))
+    )
   const direct =
-    model.mode === 'chat' &&
-    !draft.file &&
-    !draft.textOnly &&
-    asksForImage(draft.text, !!draft.pictures?.length)
+    model.mode === 'chat' && !draft.file && !draft.textOnly && asksForImage(draft.text, hasReference)
   const autoImage = direct ? imageTarget(model, savedImage) : undefined
+
+  const preview = draft.text.trim()
+    ? imageBrief(history, images, autoImage ?? model, {
+        content: draft.text,
+        pictures: draft.pictures,
+        freshImage: draft.freshImage,
+      })
+    : undefined
 
   async function send(retry = false, proposal?: Message) {
     if (job || !ready) return
@@ -247,6 +263,10 @@ function App() {
           ? (imageTarget(model, savedImage) ?? original.model)
           : model
         : (autoImage ?? model)
+    if (retry && original?.pictures?.length && original.model.provider !== target.provider)
+      return notify(
+        'Switch back to the original provider to retry, or attach the pictures to a new message.',
+      )
     const pictures = proposal ? proposal.pictures : retry ? original?.pictures : draft.pictures
     const text =
       proposal?.imagePrompt ??
@@ -271,13 +291,23 @@ function App() {
       pictures,
       file: target.mode === 'chat' ? (retry ? original?.file : draft.file) : undefined,
     }
-    const previous = active?.messages ?? []
+    const previous = (active?.messages ?? []).slice(0, retry ? -2 : undefined)
+    ask.freshImage = retry ? original?.freshImage : proposal ? undefined : draft.freshImage
+    if (target.mode === 'image') {
+      ask.proposalIndex = proposal?.proposalIndex ?? original?.proposalIndex
+    }
+    const brief = imageBrief(previous, images, target, ask)
+    if (brief?.missing) {
+      notify('Describe what to draw or attach a reference image first.')
+      focus()
+      return
+    }
     const chat: Chat = {
       id: active?.id ?? crypto.randomUUID(),
       title: active?.title ?? text.replace(/\s+/g, ' ').slice(0, 65),
       updated: Date.now(),
       model,
-      messages: [...previous.slice(0, retry ? -2 : undefined), ask],
+      messages: [...previous, ask],
     }
     const abort = new AbortController()
     setJobs((old) => [...old, { id: chat.id, abort }])
@@ -307,6 +337,7 @@ function App() {
           merge(withReply())
         },
         !draft.textOnly || retry,
+        brief,
       )
       if (imagePrompt) {
         answer.imagePrompt = imagePrompt
@@ -541,7 +572,13 @@ function App() {
                 busy={!!job}
                 view={showImage}
                 retry={() => send(true)}
-                renderImage={(proposal, pictures) => send(false, { ...proposal, pictures })}
+                renderImage={(proposal, pictures) =>
+                  send(false, {
+                    ...proposal,
+                    pictures,
+                    proposalIndex: active.messages.indexOf(proposal),
+                  })
+                }
                 imageModel={savedImage}
                 keys={() => openKeys(model.provider)}
               />
@@ -559,6 +596,7 @@ function App() {
                 draft={draft}
                 change={change}
                 busy={!!job}
+                brief={preview}
                 autoImage={direct ? (autoImage ? label(autoImage) : 'Choose image model') : undefined}
                 mode={model.mode}
                 setMode={setMode}
@@ -708,8 +746,9 @@ function App() {
             </div>
             <p className="muted">
               Chat requests include recent text and up to four images sent to the selected provider.
-              Switching providers shares previous text, including text files. Image generation uses the
-              prompt and its attached references. Dictation uses your browser’s speech service.
+              Switching providers shares previous text, including text files. Image follow-ups can reuse
+              recent discussion and references from the same provider. Use the × next to the context to
+              start fresh. Dictation uses your browser’s speech service.
             </p>
           </div>
         </Dialog>
