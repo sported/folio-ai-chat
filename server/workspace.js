@@ -53,7 +53,11 @@ export const mutation = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('saveMemory'),
     enabled: z.boolean(),
-    items: z.array(z.string().trim().min(1).max(240)).max(20),
+    text: z
+      .string()
+      .max(10000)
+      .refine((value) => Array.from(value).length <= 5000)
+      .transform((value) => value.trim()),
     revision: id.optional(),
   }),
   z.object({ action: z.literal('importImage'), image: artwork }),
@@ -87,9 +91,7 @@ function change(current, action, revision) {
   let { chats, images, memory } = current
   if (action.action === 'saveMemory') {
     if (memory?.revision !== action.revision) throw conflict()
-    if (new Set(action.items.map((item) => item.toLowerCase())).size !== action.items.length)
-      throw invalid()
-    memory = { enabled: action.enabled, items: action.items, revision }
+    memory = { enabled: action.enabled, text: action.text, revision }
   }
   if (action.action === 'save' || action.action === 'deleteChat') {
     const id = action.action === 'save' ? action.chat.id : action.id

@@ -155,7 +155,7 @@ test('configured providers are detected without returning their server keys to t
 test('memory survives concurrent chat changes, has its own revision and never reappears after removal', async () => {
   const { call, files } = fixture()
   const first = chat()
-  const action = { action: 'saveMemory', items: ['  I prefer Celsius.  '], enabled: true }
+  const action = { action: 'saveMemory', text: '  I prefer Celsius.  ', enabled: true }
   const [chatSave, memorySave] = await Promise.all([
     call({ action: 'save', chat: first }),
     call({ ...action, extraneous: 'private-placeholder' }),
@@ -165,7 +165,7 @@ test('memory survives concurrent chat changes, has its own revision and never re
   const { revision } = await memorySave.json()
   const chatRevision = (await chatSave.json()).revision
   const saved = await (await call()).json()
-  assert.deepEqual(saved.memory, { items: ['I prefer Celsius.'], enabled: true, revision })
+  assert.deepEqual(saved.memory, { text: 'I prefer Celsius.', enabled: true, revision })
   assert.equal(saved.chats.length, 1)
   assert.doesNotMatch(files.get(indexPath).data, /private-placeholder/)
   const paused = await call({ ...action, enabled: false, revision })
@@ -177,27 +177,50 @@ test('memory survives concurrent chat changes, has its own revision and never re
   assert.equal(next.memory.revision, pausedRevision)
   assert.equal((await call({ ...action, revision })).status, 409)
   assert.equal((await call({ action: 'deleteChat', id: first.id, revision: next.revision })).status, 200)
-  assert.deepEqual((await (await call()).json()).memory.items, ['I prefer Celsius.'])
-  assert.equal((await call({ ...action, items: [], revision: pausedRevision })).status, 200)
+  assert.deepEqual((await (await call()).json()).memory.text, 'I prefer Celsius.')
+  assert.equal((await call({ ...action, text: '', revision: pausedRevision })).status, 200)
   assert.equal((await call({ ...action, revision: pausedRevision })).status, 409)
   assert.doesNotMatch(files.get(indexPath).data, /Celsius/)
 })
 
 test('an invalid or cross-site memory write cannot change the workspace', async () => {
   const { call, files } = fixture()
-  const update = { action: 'saveMemory', enabled: true, items: ['My name is Sana.'] }
+  const update = { action: 'saveMemory', enabled: true, text: 'My name is Sana.' }
   assert.equal((await call(update, '', { 'sec-fetch-site': 'cross-site' })).status, 403)
   assert.equal((await call(update, '', { authorization: 'Basic invalid' })).status, 401)
-  for (const items of [
+  for (const text of [
+    undefined,
     null,
-    ['  '],
-    ['a', ' A '],
-    ['x'.repeat(241)],
-    Array.from({ length: 21 }, (_, i) => String(i)),
-    [{ text: 'secret' }],
+    ['a'],
+    'x'.repeat(5001),
+    '🌿'.repeat(5001),
+    { text: 'invalid' },
   ]) {
-    assert.equal((await call({ ...update, items })).status, 400)
+    assert.equal((await call({ ...update, text })).status, 400)
   }
   assert.equal((await call({ ...update, enabled: 'yes' })).status, 400)
   assert.equal(files.size, 0)
+})
+
+test('one profile replaces the old list with the same revision check and supports 5,000 characters', async () => {
+  const { files, call } = fixture()
+  const revision = randomUUID()
+  const original = { chats: [], images: [], memory: { items: ['A', 'B'], enabled: false, revision } }
+  files.set(indexPath, {
+    data: JSON.stringify(original),
+    etag: randomUUID(),
+    contentType: 'application/json',
+  })
+  const text = 'A\n\nB' + '🌿'.repeat(4996)
+  const action = { action: 'saveMemory', text, enabled: false }
+  assert.equal((await call(action)).status, 409)
+  const saved = await call({ ...action, revision })
+  assert.equal(saved.status, 200)
+  const updated = await saved.json()
+  assert.deepEqual((await (await call()).json()).memory, {
+    text,
+    enabled: false,
+    revision: updated.revision,
+  })
+  assert.equal((await call({ ...action, revision })).status, 409)
 })

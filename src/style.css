@@ -1779,15 +1779,9 @@ details {
 .memory > .muted {
   margin-top: -6px;
 }
-.memory form {
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--paper);
-}
-.memory label,
-.memory strong {
+.memory label {
   font-weight: 600;
+  font-size: 15px;
 }
 .memory small {
   color: var(--muted);
@@ -1799,83 +1793,33 @@ details {
 .memory textarea {
   display: block;
   border: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--paper);
   width: 100%;
-  min-height: 74px;
-  margin: 9px 0 0;
+  height: clamp(154px, 32dvh, 290px);
+  min-height: 100px;
+  margin: 8px 0 5px;
   resize: vertical;
-  padding: 9px 11px;
-  border-radius: 10px;
+  padding: 12px 14px;
+  line-height: 1.55;
+  border-radius: 12px;
   outline: none;
 }
 .memory textarea:focus {
   border-color: var(--accent);
 }
+.memory .note {
+  margin: 16px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
 .memory-actions {
-  margin-top: 11px;
-  gap: 5px;
+  gap: 18px;
 }
 .memory-actions .primary {
-  white-space: nowrap;
-  padding: 9px 12px;
-  gap: 5px;
-}
-.memory-saved {
-  margin-top: 3px;
-}
-.memory-saved > .row button {
-  font-size: 13px;
-  color: var(--link);
-}
-.memory-saved ul {
-  padding: 0;
-  margin: 7px 0 0;
-  list-style: none;
-  overflow-y: auto;
-  max-height: min(25dvh, 240px);
-  scrollbar-width: thin;
-}
-.memory-saved li {
-  border-top: 1px solid var(--line);
-  padding: 7px 0;
-  gap: 2px;
-}
-.memory-saved li span {
-  flex: 1;
-  padding-right: 9px;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.memory-saved .icon svg {
-  width: 16px;
-  height: 16px;
-}
-.memory-confirm {
-  margin-top: 8px;
-  padding: 12px;
-  background: var(--shade);
-  border-radius: 12px;
-  overflow-wrap: anywhere;
-}
-.memory-confirm .row {
-  justify-content: end;
-  gap: 18px;
-  margin-top: 8px;
-}
-.memory-confirm .danger {
-  font-weight: 600;
+  min-width: 82px;
 }
 @media (max-width: 520px) {
   .memory textarea {
     font-size: 16px;
-  }
-  .memory-actions small {
-    max-width: 120px;
-  }
-  .memory-actions .primary svg {
-    display: none;
-  }
-  .memory-actions .primary {
-    padding: 10px;
   }
 }

@@ -44,10 +44,11 @@ Set any provider keys you want to use across devices as sensitive production env
 
 ## Personal memory
 
-Open **Memory** in the sidebar, type a short fact or preference and select **Save memory**. You can also type `/remember I use metric units` or “Remember that I speak Spanish” in chat. Review and save the text in the dialog. The command itself stays out of the transcript and makes no AI request. Folio saves only details you explicitly confirm. You can save up to 20 details of 240 characters each.
+Open **Memory** in the sidebar and write one or more paragraphs in **About Me**. The profile holds 5,000 characters. Press Enter for a new line and choose **Save** (Ctrl+Enter or Command+Enter) to keep your edits. If you used the previous list, the editor shows the saved entries in order, separated by blank lines. Your existing on/off setting carries over.
 
-- With **Use memory in chats** on, the selected provider receives your saved details with each chat request, including in new conversations. This can add to token usage. Direct image requests do not automatically include your profile.
-- Turn memory off to pause it across the workspace. Edit, delete or clear the list in **Memory**. Changes apply when the next chat message is sent. Deleting a chat leaves memory intact. Removing a memory leaves any mentions in existing messages and provider records intact.
+- Type `/remember I use metric units` or “Remember that I speak Spanish” in chat to preview an additional paragraph. Review the profile and choose **Save**. The command stays out of the transcript and makes no AI request.
+- **Enable Memory** takes effect immediately across chats and devices. Switching it off keeps the saved text. Toggling the switch never saves edits still in the text box. When enabled, the selected provider receives the saved profile with each chat message. This can add to token usage. Direct image requests do not automatically include the profile.
+- To remove the profile, choose **Clear**, then **Save**. Existing messages and provider records may still contain mentions of these details. Deleting a chat leaves the profile intact.
 - The deployment uses the existing private Vercel Blob store across devices and Incognito sessions. Anyone with the site login can read and change the details. Keep secrets out of memory. Refresh to see changes from another device in the editor.
 - In local development without Blob, memory lives only in that browser's IndexedDB and is excluded from chat history imports.
 

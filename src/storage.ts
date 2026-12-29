@@ -1,6 +1,6 @@
 import type { PictureInput, Media } from './images'
 import * as remote from './cloud'
-import { emptyMemory, type Memory } from './memory'
+import { readMemory, type Memory, type StoredMemory } from './memory'
 export { StorageError } from './cloud'
 import { openDB, type DBSchema } from 'idb'
 import type { Provider, Model } from './providers'
@@ -120,7 +120,7 @@ export async function listKeys(): Promise<Keys> {
 // Keep local-only details out of both the credentials store and the history
 // import. Cloud workspaces never read or write this browser database.
 interface MemoryDatabase extends DBSchema {
-  profile: { key: string; value: Memory }
+  profile: { key: string; value: StoredMemory }
 }
 let localProfile: ReturnType<typeof openDB<MemoryDatabase>> | undefined
 function memoryDatabase() {
@@ -131,7 +131,7 @@ function memoryDatabase() {
   }))
 }
 async function localMemory() {
-  return (await (await memoryDatabase()).get('profile', 'memory')) ?? emptyMemory
+  return readMemory(await (await memoryDatabase()).get('profile', 'memory'))
 }
 export async function saveMemory(memory: Memory): Promise<Memory> {
   if (cloud) return remote.saveMemory(memory)
@@ -159,7 +159,7 @@ export async function loadWorkspace() {
     cloud && !getSetting('imported', false) ? (await db.count('chats')) + (await db.count('art')) : 0
   return {
     cloud,
-    memory: cloud ? (state.memory ?? emptyMemory) : await localMemory(),
+    memory: cloud ? readMemory(state.memory) : await localMemory(),
     localCount,
     chats: chats.sort((a, b) => b.updated - a.updated),
     images: images.sort((a, b) => b.created - a.created),
@@ -174,7 +174,11 @@ export async function importHistory() {
   setSetting('imported', true)
 }
 export async function saveChat(chat: Chat, image?: Artwork, includeMemory = false) {
-  if (cloud) return remote.saveChat(chat, image, includeMemory)
+  if (cloud) {
+    const memory = await remote.saveChat(chat, image, includeMemory)
+    if (includeMemory) return readMemory(memory)
+    return
+  }
   const db = await database()
   const tx = db.transaction(['chats', 'art'], 'readwrite')
   await Promise.all([

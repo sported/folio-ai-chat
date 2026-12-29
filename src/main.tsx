@@ -503,7 +503,7 @@ function App() {
           <button className="row" aria-label="Memory" onClick={() => openMemory()}>
             <BookUser /> Memory
             <span className="spacer" />
-            {!!memory.items.length && <kbd>{memory.enabled ? memory.items.length : 'Paused'}</kbd>}
+            {!!memory.text && <kbd>{memory.enabled ? 'On' : 'Paused'}</kbd>}
           </button>
         </nav>
         <div className="recents">
@@ -656,7 +656,7 @@ function App() {
         )}
         {!library && (
           <footer>
-            {!!memory.items.length && model.mode === 'chat' && !autoImage && (
+            {!!memory.text && model.mode === 'chat' && !autoImage && (
               <button className="memory-status" onClick={() => openMemory()} title="Manage memory">
                 <BookUser size={13} /> {memory.enabled ? 'Memory on' : 'Memory paused'}
               </button>
@@ -673,14 +673,19 @@ function App() {
           cloud={cloud}
           initial={memoryDraft}
           close={close}
-          update={(saved, added) => {
+          update={(saved, finished) => {
             setMemory(saved)
-            if (added && memoryDraft !== undefined) {
-              change({ text: '' })
-              close()
-              focus()
-              notify(saved.enabled ? 'Memory saved.' : 'Memory saved. Memory is paused.')
-            }
+            if (!finished) return
+            if (memoryDraft !== undefined) change({ text: '' })
+            close()
+            focus()
+            notify(
+              !saved.text
+                ? 'About Me cleared.'
+                : saved.enabled
+                  ? 'About Me saved.'
+                  : 'About Me saved. Memory is paused.',
+            )
           }}
         />
       )}
@@ -782,7 +787,7 @@ function App() {
             </button>
             <button className="row" onClick={() => openMemory()}>
               <BookUser /> Manage memory <span className="spacer" />
-              {memory.enabled ? memory.items.length + ' saved' : 'Paused'}
+              {memory.enabled ? (memory.text ? 'On' : 'Set up') : 'Paused'}
             </button>
             {!!localCount && (
               <button

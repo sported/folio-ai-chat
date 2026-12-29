@@ -1,11 +1,11 @@
 import { dataURL, type RemoteMedia } from './images'
 import type { Chat, Artwork } from './storage'
-import type { Memory } from './memory'
+import type { Memory, StoredMemory } from './memory'
 import type { Provider } from './providers'
 
 type Snapshot = {
   cloud: boolean
-  memory?: Memory
+  memory?: StoredMemory
   chats: (Chat & { revision: string })[]
   images: Artwork[]
   providers: Provider[]
@@ -67,7 +67,7 @@ async function write(action: Record<string, unknown>) {
     }
     body = json({ parts })
   }
-  const result = await request<{ revision: string; memory?: Memory }>(body)
+  const result = await request<{ revision: string; memory?: StoredMemory }>(body)
   for (const [blob, ref] of fresh) saved.set(blob, ref)
   return result
 }
